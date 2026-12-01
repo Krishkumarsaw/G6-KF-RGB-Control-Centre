@@ -17,13 +17,13 @@ jobs:
         run: build/build_onefile.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: G6KF-RGB-Control-Centre-EXE
+          name: G6 KF RGB Control Centre EXE
           path: dist/G6 KF RGB Control Centre.exe
           retention-days: 30
       - name: Publish EXE to repository root
         shell: pwsh
         run: |
-          Copy-Item "dist/G6 KF RGB Control Centre.exe" "G6KF RGB Control Centre.exe" -Force
+          Copy-Item "dist/G6 KF RGB Control Centre.exe" "G6 KF RGB Control Centre.exe" -Force
           Remove-Item "G6KF_RGB_Control_Centre.exe" -ErrorAction SilentlyContinue
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
