@@ -23,10 +23,11 @@ jobs:
       - name: Publish EXE to repository root
         shell: pwsh
         run: |
-          Copy-Item "dist/G6KF RGB Control Center.exe" "G6KF_RGB_Control_Centre.exe" -Force
+          Copy-Item "dist/G6KF RGB Control Center.exe" "G6KF RGB Control Centre.exe" -Force
+          Remove-Item "G6KF_RGB_Control_Centre.exe" -ErrorAction SilentlyContinue
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "G6KF_RGB_Control_Centre.exe"
+          git add -A
           if (-not (git diff --cached --quiet)) {
             git commit -m "Publish latest Windows EXE [skip ci]"
             git push
