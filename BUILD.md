@@ -1,6 +1,6 @@
 # Build Instructions
 
-These instructions describe how to run **G6 KF RGB Control Centre** from source and build the standalone Windows executable (`dist\G6KF_RGB_Control_Center\G6KF_RGB_Control_Center.exe`).
+These instructions describe how to run **G6 KF RGB Control Centre** from source and build the standalone Windows executable (`dist\G6KF RGB Control Center\G6KF RGB Control Center.exe`).
 
 ---
 
@@ -66,7 +66,7 @@ build\build.bat
 3. Byte-compiles all 20 Python modules in `src\` (`python -m py_compile ...`) to fail fast on syntax issues.
 4. Packages the app with PyInstaller (`--onedir --windowed --icon ..\assets\g6kf_icon.ico --add-data ..\assets;assets --add-data ..\engine;engine`) into:
    ```
-   dist\G6KF_RGB_Control_Center\G6KF_RGB_Control_Center.exe
+   dist\G6KF RGB Control Center\G6KF RGB Control Center.exe
    ```
 
 ### Alternative Single-File Build (`--onefile`)
@@ -79,7 +79,7 @@ build\build_onefile.bat
 
 Output:
 ```
-dist\G6KF_RGB_Control_Center.exe
+dist\G6KF RGB Control Center.exe
 ```
 
 ---
@@ -87,7 +87,7 @@ dist\G6KF_RGB_Control_Center.exe
 ## 5. Build Output Verification Checklist
 
 After building:
-1. Confirm `dist\G6KF_RGB_Control_Center\G6KF_RGB_Control_Center.exe` exists.
+1. Confirm `dist\G6KF RGB Control Center\G6KF RGB Control Center.exe` exists.
 2. Confirm `_internal\assets\` contains all 5 assets (`g6kf_icon.ico`, `g6kf_icon_256.png`, `g6kf_icon_64.png`, `g6kf_icon_source.jpg`, `g6kf_waves_bg.jpg`).
 3. Confirm `_internal\engine\` contains your locally supplied `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` if building for local hardware use.
 4. Launch the `.exe` (accept UAC prompt) and verify:
@@ -100,5 +100,5 @@ After building:
 
 ## Troubleshooting Builds
 
-- **`PermissionError: Access is denied` during rebuild**: Exit any running `G6KF_RGB_Control_Center.exe` instance via **Exit Application** in the system tray before running `build\build.bat`.
+- **`PermissionError: Access is denied` during rebuild**: Exit any running `G6KF RGB Control Center.exe` instance via **Exit Application** in the system tray before running `build\build.bat`.
 - **Stale Windows taskbar/shortcut icon**: Run `ie4uinit.exe -show` or restart Windows Explorer to refresh Windows' icon cache.

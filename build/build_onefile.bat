@@ -5,7 +5,7 @@ python "..\build\make_icon.py" || exit /b 1
 python -m py_compile g6kf_rgb_tray.py modern_ui.py ui_shell.py ui_home.py ui_effects.py ui_library.py ui_library_dialogs.py ui_settings.py ui_dialogs.py ui_atmosphere.py ui_kit.py ui_inputs.py ui_stage.py keyboard_3d.py colorwheel.py icons.py theme.py preset_model.py schedules.py effect_library.py || exit /b 1
 
 python -m PyInstaller --noconfirm --clean --onefile --windowed ^
-  --name G6KF_RGB_Control_Center ^
+  --name "G6KF RGB Control Center" ^
   --add-data "..\engine;engine" ^
   --add-data "..\assets;assets" ^
   --icon "..\assets\g6kf_icon.ico" ^
@@ -18,4 +18,4 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --distpath "..\dist" ^
   g6kf_rgb_tray.py || exit /b 1
 
-echo Built: dist\G6KF_RGB_Control_Center.exe
+echo Built: dist\G6KF RGB Control Center.exe
