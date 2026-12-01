@@ -101,7 +101,7 @@ build\build.bat
 Then run the generated executable:
 
 ```bat
-dist\G6KF RGB Control Center\G6KF RGB Control Center.exe
+dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe
 ```
 
 Preferences and presets are saved locally in `%APPDATA%\G6KF_RGB\` (`effects.json`, `presets.json`).
