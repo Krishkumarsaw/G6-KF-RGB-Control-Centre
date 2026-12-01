@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -20,3 +22,15 @@ jobs:
           name: G6KF-RGB-Control-Centre-Windows
           path: G6KF-RGB-Control-Centre-Windows.zip
           retention-days: 30
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: G6 KF RGB Control Centre v1.0.0
+          body: |
+            Windows build of G6 KF RGB Control Centre.
+
+            Download the ZIP asset below and extract it to run the application.
+          files: G6KF-RGB-Control-Centre-Windows.zip
+          overwrite_files: true
+          fail_on_unmatched_files: true
