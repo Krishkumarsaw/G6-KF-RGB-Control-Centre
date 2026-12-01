@@ -24,7 +24,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item "dist/G6 KF RGB Control Centre.exe" "G6KF RGB Control Centre.exe" -Force
-          Remove-Item "G6 KF RGB Control Centre.exe" -ErrorAction SilentlyContinue
+          Remove-Item "G6KF_RGB_Control_Centre.exe" -ErrorAction SilentlyContinue
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
