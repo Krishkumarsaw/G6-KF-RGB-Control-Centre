@@ -77,7 +77,7 @@
 
 1. Clone this repository:
    ```bat
-   git clone https://github.com/<your-username>/G6-KF-RGB-Control-Centre.git
+   git clone https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre.git
    cd G6-KF-RGB-Control-Centre
    ```
 2. Install Python dependencies (Python 3.12+ with Tkinter):
