@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+venv/
+.venv/
+env/
+
+# PyInstaller / Build outputs
+dist/
+build_out/
+release/
+*.spec
+build/G6KF_RGB_Control_Center/
+*.manifest
+
+# Proprietary / Third-party external engine binaries (do not commit to Git)
+engine/*.exe
+engine/*.dll
+engine/*.pdb
+
+# Logs, caches & local IDE files
+*.log
+*.tmp
+.ruff_cache/
+.pytest_cache/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# User runtime exports
+G6KF_RGB_settings*.json
