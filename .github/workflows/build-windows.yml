@@ -13,14 +13,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build
-        run: build/build.bat
-      - name: Package
-        run: Compress-Archive -Path "dist/G6KF RGB Control Center" -DestinationPath "G6KF-RGB-Control-Centre-Windows.zip"
+      - name: Build single-file EXE
+        run: build/build_onefile.bat
       - uses: actions/upload-artifact@v4
         with:
-          name: G6KF-RGB-Control-Centre-Windows
-          path: G6KF-RGB-Control-Centre-Windows.zip
+          name: G6KF-RGB-Control-Centre-EXE
+          path: dist/G6KF RGB Control Center.exe
           retention-days: 30
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -28,9 +26,9 @@ jobs:
           tag_name: v1.0.0
           name: G6 KF RGB Control Centre v1.0.0
           body: |
-            Windows build of G6 KF RGB Control Centre.
+            Single-file Windows executable for G6 KF RGB Control Centre.
 
-            Download the ZIP asset below and extract it to run the application.
-          files: G6KF-RGB-Control-Centre-Windows.zip
+            Download the EXE directly and run it.
+          files: dist/G6KF RGB Control Center.exe
           overwrite_files: true
           fail_on_unmatched_files: true
