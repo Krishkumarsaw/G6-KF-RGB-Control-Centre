@@ -13,7 +13,7 @@ if not exist "..\engine\CLEVO_KeyboardColour.exe" (
 )
 
 python -m PyInstaller --noconfirm --clean --onedir --windowed ^
-  --name "G6KF RGB Control Center" ^
+  --name "G6 KF RGB Control Centre" ^
   --add-data "..\engine;engine" ^
   --add-data "..\assets;assets" ^
   --icon "..\assets\g6kf_icon.ico" ^
@@ -26,4 +26,4 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed ^
   g6kf_rgb_tray.py || exit /b 1
 
 echo.
-echo Build complete: dist\G6KF RGB Control Center\G6KF RGB Control Center.exe
+echo Build complete: dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe
