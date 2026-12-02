@@ -1,46 +1,54 @@
-# GitHub Release Preparation & Metadata (`v2.0.0`)
+# GitHub Release Notes — `v3.0.0` (Universal Independent RGB Engine & Windows Installer System)
 
-Release reference and metadata for **G6 KF RGB Control Centre v2.0.0** (`Krishkumarsaw/G6-KF-RGB-Control-Centre`).
-
----
-
-## 1. Repository Metadata
-
-- **Repository Name:** `G6-KF-RGB-Control-Centre`
-- **Release Tag:** `v2.0.0`
-- **Standalone Asset Filename:** `G6 KF RGB Control Centre.exe`
-- **Recommended GitHub Topics:**
-  `gigabyte-g6-kf` `clevo` `rgb-keyboard` `keyboard-backlight` `windows` `python` `tkinter` `pillow` `desktop-app` `gaming-laptop`
+Release reference for **G6 KF RGB Control Centre v3.0.0** ([`Krishkumarsaw/G6-KF-RGB-Control-Centre`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre)).
 
 ---
 
-## 2. Publishing GitHub Release `v2.0.0`
+## Download (`v3.0.0`)
 
-Using GitHub CLI (`gh`):
+- **Primary Download (Online Installer):** **[Download `G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)**  
+  Automatically checks Windows 10/11 (64-bit) compatibility, downloads the latest stable `G6KF_RGB_Offline_Setup.exe`, verifies SHA-256 integrity against `SHA256SUMS.txt`, and launches installation.
+- **Alternative — Full Offline Installer:** [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe) (complete offline installer, no internet required)
+- **Alternative — Portable Archive:** [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip)
+- **Checksums & Guide:** [`SHA256SUMS.txt`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/SHA256SUMS.txt) • [`INSTALLATION_GUIDE.md`](INSTALLATION_GUIDE.md)
+
+---
+
+## What's New in `v3.0.0`
+
+### 1. Universal Independent RGB Hardware Engine
+- **Zero Proprietary CLEVO/Insyde Binaries:** Completely removes runtime dependence on `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll`.
+- **Direct Windows `wmiacpi.sys` Transport:** Native `WmiAcpiWin32Transport` interface communicating cleanly with Gigabyte G6 KF ACPI/WMI hardware (`WMBB` / `SCMD 0x67`, BIOS `0x04690025`).
+- **Modular Driver & Compatibility Architecture:** `RgbDriver` contract, `DiscoveryPipeline`, `UniversalEffectRenderer` across all 60 curated effects & 11 categories, `HardwareWorker`, Win32 RawInput reactive lighting, and honest multi-vendor `CompatibilityMatrix` (`Verified` status on Gigabyte G6 KF).
+
+### 2. Full Windows Installation & Distribution System
+- **`G6KF_RGB_Setup.exe` (Online Bootstrapper):** Lightweight setup launcher that checks Windows 64-bit compatibility, queries GitHub Releases for the latest verified stable release, shows download speed/progress, verifies SHA-256 against `SHA256SUMS.txt`, and launches the offline setup cleanly.
+- **`G6KF_RGB_Offline_Setup.exe` (Full Offline Installer):** Self-contained Inno Setup 6 Windows installer bundling the complete `--onedir` application, Tcl/Tk 9 runtime, Python 3.14 DLL, Pillow, `pystray`, assets, engine documentation, Start Menu & optional Desktop shortcuts, upgrade/repair detection, clean tray process shutdown, and Add/Remove Programs uninstaller preserving `%APPDATA%\G6KF_RGB\` by default.
+- **`G6KF_RGB_Portable.zip`:** Standalone `--onefile` executable archive with license, notices, compatibility matrix, and installation guide.
+- **`SHA256SUMS.txt`:** Machine-readable release manifest covering all downloadable binaries.
+
+---
+
+## Publishing Checklist (Maintainers)
+
+All release artifacts are generated automatically into `release\v3.0.0\` by `build\build_installers.bat` or on Git tag push via `.github\workflows\build-windows.yml`:
 
 ```bat
-gh release create v2.0.0 "dist\G6 KF RGB Control Centre.exe#G6 KF RGB Control Centre.exe" --title "G6 KF RGB Control Centre v2.0.0" --notes-file RELEASE_NOTES.md
+gh release create v3.0.0 ^
+  "release\v3.0.0\G6KF_RGB_Setup.exe#G6KF_RGB_Setup.exe" ^
+  "release\v3.0.0\G6KF_RGB_Offline_Setup.exe#G6KF_RGB_Offline_Setup.exe" ^
+  "release\v3.0.0\G6KF_RGB_Portable.zip#G6KF_RGB_Portable.zip" ^
+  "release\v3.0.0\SHA256SUMS.txt#SHA256SUMS.txt" ^
+  "release\v3.0.0\INSTALLATION_GUIDE.md#INSTALLATION_GUIDE.md" ^
+  "release\v3.0.0\RELEASE_NOTES.md#RELEASE_NOTES.md" ^
+  --title "G6 KF RGB Control Centre v3.0.0" ^
+  --notes-file RELEASE_NOTES.md
 ```
 
 ---
 
-## Release Description (`v2.0.0`)
+## System & Security Notes
 
-## G6 KF RGB Control Centre v2.0.0
-
-Major **Effects Upgrade, Device Management & UI Refinement** release for compatible **GIGABYTE G6 KF** (CLEVO) single-zone RGB laptop keyboards on Windows 10/11.
-
-### Highlights
-- **60 Curated Lighting Effects across 11 Categories** (`Static`, `Breathing`, `Pulse`, `Wave`, `Rainbow`, `Gradient`, `Reactive`, `Animation`, `Single Colour`, `Atmosphere`, and `Native CLEVO`), consolidating legacy duplicates cleanly with automatic settings migration.
-- **Cycle-Synchronized Random Colour Engine**: Smooth or instant random colour shifting strictly on completed cycles across spectrum, presets, or custom user palettes.
-- **Win32 RawInput Typing-Reactive Effects**: `Typing Glow`, `Typing Pulse`, `Typing Cadence Heat`, and `Activity Fade` powered by lightweight zone-wide Windows input activity monitoring.
-- **Keyboard Device Selector & Auto Engine Resolution**: Sidebar device switcher with automatic CLEVO/GIGABYTE detection and bundled/OEM/DriverStore engine discovery.
-- **Active Lighting Direct Navigation**: Clicking **Effects** from Home jumps straight to the currently running effect in Effects Studio and highlights it as `ACTIVE`.
-- **Decoupled 30 FPS Preview & Async Hardware Worker**: Smooth `~30 FPS` 3D preview + coalesced `0.25 s` asynchronous hardware commands with `0.75 s` smoothstep static transitions.
-- **Complete Dark & Light UI Overhaul**: Consistent `1px` hairline card/input borders, audited Dark/Light contrast, unified dropdown toggle/Escape dismissal, upward Device Selector popup positioning, and category-switch scroll reset.
-- **Single-File Windows Release (`G6 KF RGB Control Centre.exe`)**: Ready-to-run standalone `--onefile` executable attached directly to this release.
-
-### Setup & Attribution Notes
-1. **Windows 10 / 11 (64-bit) with Administrator privileges** is required for ACPI/WMI keyboard writes (the app prompts via UAC automatically).
-2. Source control excludes proprietary OEM binaries per [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); to build from source locally, place `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` in `engine\` following [`engine/README.md`](engine/README.md) and run `build\build.bat` or `build\build_onefile.bat`.
-3. See [`DEVICE_COMPATIBILITY.md`](DEVICE_COMPATIBILITY.md) and [`docs/EFFECTS_UPGRADE.md`](docs/EFFECTS_UPGRADE.md) for full compatibility and effect details.
+- **Windows 10 (1809+) / Windows 11 (64-bit)** required; UAC Administrator prompt is requested at app runtime for hardware `wmiacpi.sys` writes.
+- Binaries are unsigned (no Authenticode certificate attached); always verify SHA-256 checksums against `SHA256SUMS.txt`.
+- See [`INSTALLATION_GUIDE.md`](INSTALLATION_GUIDE.md), [`DEVICE_COMPATIBILITY.md`](DEVICE_COMPATIBILITY.md), and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for full details.

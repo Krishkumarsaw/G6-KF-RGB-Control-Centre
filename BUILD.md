@@ -12,14 +12,14 @@ These instructions describe how to run **G6 KF RGB Control Centre** from source 
   - `pillow>=10.0.0` (verified with `13.0.0`)
   - `pystray>=0.19.5` (verified with `0.19.5`)
   - `pyinstaller>=6.0.0` (verified with `6.22.3`)
-- **Hardware Engine (for live keyboard RGB control):**
-  - Place `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` inside `engine\` — see [`engine/README.md`](engine/README.md).
+- **Hardware Engine (Sole Active Backend):**
+  - Default builds bundle the pure-Python Universal Independent Engine (`engine/`) communicating directly with Windows `wmiacpi.sys` and Win32 USB HID (`hid.dll`). Zero external `CLEVO_KeyboardColour.exe` or `InsydeDCHU.dll` binaries are required, invoked, or bundled inside the release EXE.
 
 ---
 
 ## 1. Install Dependencies
 
-Open PowerShell or Command Prompt in the repository root (`G6-KF-RGB-Control-Centre\`):
+Open PowerShell or Command Prompt in the repository root (`G6 KF RGB Control Centre - Independent Engine\`):
 
 ```bat
 python -m pip install --upgrade pip
@@ -36,7 +36,7 @@ Running hardware commands requires an **Administrator** shell (otherwise the app
 python src\g6kf_rgb_tray.py
 ```
 
-*Note:* If `engine\` binaries are not present, the UI still opens cleanly for layout/theme inspection and reports **Engine missing** in the sidebar status badge.
+*Note:* If not run as Administrator, live ACPI/WMI hardware writes fail cleanly with UAC/permission status while UI inspection still opens normally.
 
 ---
 
@@ -64,7 +64,7 @@ build\build.bat
 1. Installs/verifies dependencies from `requirements.txt`.
 2. Regenerates `assets\g6kf_icon.ico`.
 3. Byte-compiles all 23 Python modules in `src\` (`python -m py_compile ...`) to fail fast on syntax issues.
-4. Packages the app with PyInstaller (`--onedir --windowed --icon ..\assets\g6kf_icon.ico --add-data ..\assets;assets --add-data ..\engine;engine`) into:
+4. Packages the app and all `engine.*` modules cleanly with PyInstaller (staging docs only via `build_out\engine_docs;engine` and excluding `engine.tests` and proprietary binaries) into:
    ```
    dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe
    ```
@@ -84,12 +84,28 @@ dist\G6 KF RGB Control Centre.exe
 
 ---
 
-## 5. Build Output Verification Checklist
+## 5. Build Full Windows Installers (`G6KF_RGB_Offline_Setup.exe` & `G6KF_RGB_Setup.exe`)
+
+Requires **Inno Setup 6** (`ISCC.exe`, install via `winget install --id JRSoftware.InnoSetup --scope user` or Chocolatey `choco install innosetup`):
+
+```bat
+build\build_installers.bat
+```
+
+Outputs in `release\v3.0.0\`:
+- `G6KF_RGB_Offline_Setup.exe` — Full offline Inno Setup 6 installer packaging `--onedir` app, DLLs, Tcl/Tk runtime, assets, engine docs, Start Menu/Desktop shortcuts, and uninstaller.
+- `G6KF_RGB_Setup.exe` — Lightweight online GitHub Releases bootstrapper with SHA-256 verification.
+- `G6KF_RGB_Portable.zip` — Portable standalone `--onefile` EXE + documentation archive.
+- `SHA256SUMS.txt` — Machine-readable SHA-256 manifest.
+
+---
+
+## 6. Build Output Verification Checklist
 
 After building:
 1. Confirm `dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe` (or `dist\G6 KF RGB Control Centre.exe` for `--onefile`) exists.
 2. Confirm `_internal\assets\` (or bundled PyInstaller archive data) contains all 5 assets (`g6kf_icon.ico`, `g6kf_icon_256.png`, `g6kf_icon_64.png`, `g6kf_icon_source.jpg`, `g6kf_waves_bg.jpg`).
-3. Confirm `_internal\engine\` (or bundled archive) contains your locally supplied `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` if building for local hardware use.
+3. Confirm `engine/` bundled modules contain no proprietary `CLEVO_KeyboardColour.exe` or `InsydeDCHU.dll` binaries.
 4. Launch the `.exe` (accept UAC prompt) and verify:
    - Window opens with the RGB Wave icon in both title bar and taskbar, with no black restore flicker.
    - Dark/Light toggle switches cleanly across all pages, cards, and `1px` borders.

@@ -20,19 +20,9 @@ These open-source dependencies are installed dynamically from `requirements.txt`
 
 ---
 
-## 2. External Hardware Engine Binaries (**Excluded from Repository**)
+## 2. Retired Legacy Components (**Completely Removed**)
 
-The following binaries are **NOT** included in this Git repository and **must not** be redistributed without explicit permission from their copyright holders:
-
-### `CLEVO_KeyboardColour.exe` (`v1.26.0905`)
-- **Author:** Josh S. (`DeviceIoControl`) — [DeviceIoControl/CppKeyboardColour](https://github.com/DeviceIoControl/CppKeyboardColour)
-- **License status:** The upstream `CppKeyboardColour` GitHub repository does not contain an explicit OSI license file. Consequently, no third-party redistribution permission is assumed.
-- **How users obtain it:** Download directly from the upstream `DeviceIoControl/CppKeyboardColour` repository and place it in `engine/` (see [`engine/README.md`](engine/README.md)).
-
-### `InsydeDCHU.dll` (`v1.0.0.1`)
-- **Rights holder:** Insyde Software Corp. / OEM Control Center distribution (proprietary, all rights reserved).
-- **License status:** Proprietary OEM driver library; redistribution is not permitted.
-- **How users obtain it:** Provided on compatible systems via the laptop manufacturer's official Control Center / Hotkey driver package (e.g., GIGABYTE Control Center / CLEVO Hotkey driver).
+- `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` from earlier (`v2.x`) releases have been **completely removed** from this codebase and standalone builds. All hardware lighting now runs directly through the MIT-licensed self-owned `engine/` package using standard Microsoft Windows Win32 APIs (`advapi32.dll`, `hid.dll`, `setupapi.dll`).
 
 ---
 

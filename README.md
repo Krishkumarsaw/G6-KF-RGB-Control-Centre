@@ -13,11 +13,18 @@ A Windows desktop app for controlling RGB keyboard lighting on compatible GIGABY
 
 ## Download
 
-**[Download G6 KF RGB Control Centre (EXE)](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/tag/v2.0.0)**
+**[Download G6KF_RGB_Setup.exe (Recommended Online Installer)](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)**
 
-Download and run the executable. Administrator permission is required for hardware control.
+`G6KF_RGB_Setup.exe` is the primary Windows installer. It checks 64-bit Windows compatibility, downloads the latest stable offline installer (`G6KF_RGB_Offline_Setup.exe`) from GitHub Releases, verifies its SHA-256 hash against `SHA256SUMS.txt`, and installs **G6 KF RGB Control Centre**.
 
-> Compatibility is limited to supported single-zone CLEVO/GIGABYTE keyboard hardware. See [Device Compatibility](DEVICE_COMPATIBILITY.md).
+### Alternative Downloads
+
+- **Offline Installer (No Internet Required):** [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe)
+- **Portable Archive:** [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip)
+- **SHA-256 Checksums:** [`SHA256SUMS.txt`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/SHA256SUMS.txt)
+- **All Releases & Guide:** [GitHub Releases](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases) • [Installation Guide](INSTALLATION_GUIDE.md)
+
+> Administrator permission is required at launch for hardware control. Compatibility is verified on GIGABYTE G6 KF (`wmiacpi.sys`); see [Device Compatibility](DEVICE_COMPATIBILITY.md).
 
 ## Screenshots
 
@@ -41,7 +48,7 @@ Download and run the executable. Administrator permission is required for hardwa
 - **60 lighting effects** across **11 categories** (`Static`, `Breathing`, `Pulse`, `Wave`, `Rainbow`, `Gradient`, `Reactive`, `Animation`, `Single Colour`, `Atmosphere`, and `Native CLEVO`) — see [Effects Reference](docs/EFFECTS_UPGRADE.md).
 - **Cycle-synced Random Colour:** smooth or instant random colour cycling on completed cycles across spectrum, presets, or custom palettes.
 - **Typing-reactive effects:** zone-wide keystroke glow, pulse, cadence heat, and activity fade via Win32 RawInput.
-- **Keyboard device selector:** upward-opening sidebar device switcher with automatic CLEVO/GIGABYTE detection and engine/DLL resolution.
+- **Keyboard device selector:** upward-opening sidebar device switcher powered by the self-contained Universal Independent RGB Engine (`engine/`).
 - **Direct Active Lighting navigation:** jump straight from Home's **Effects** button to the currently running effect in Effects Studio.
 - **3D keyboard preview:** smooth ~30 FPS live preview paired with a coalesced asynchronous hardware worker (`0.25 s` interval).
 - **Colour controls:** HSV wheel, HEX input, RGB steppers, swatches, and master brightness.
@@ -54,16 +61,14 @@ Download and run the executable. Administrator permission is required for hardwa
 ## Requirements
 
 - Windows 10/11 (64-bit).
-- Compatible single-zone keyboard hardware and OEM drivers.
-- External CLEVO hardware engine files: `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll`.
-
-The external engine files are not included in GitHub source control or CI builds. See [engine setup](engine/README.md).
+- Compatible RGB keyboard hardware (verified on GIGABYTE G6 KF via Windows inbox `wmiacpi.sys`; see [engine/COMPATIBILITY.md](engine/COMPATIBILITY.md)).
+- Administrator elevation when controlling internal ACPI-WMI keyboards.
+- **Zero external or proprietary runtime binaries needed:** `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` have been completely removed and replaced by `engine/`.
 
 ## Install and use
 
-1. Download the [standalone EXE](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/tag/v2.0.0) (or build locally with your `engine\` binaries via [`BUILD.md`](BUILD.md)).
-2. Run it and approve the administrator prompt.
-3. Ensure the required OEM driver and hardware engine are installed or bundled.
+1. Download and run [`G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe) (or use the alternative [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe) / [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip), or build from source via [`BUILD.md`](BUILD.md)).
+2. Approve the Windows administrator UAC prompt when launching the app to control internal ACPI-WMI keyboards.
 
 Settings and presets are stored locally in `%APPDATA%\G6KF_RGB\`.
 
@@ -73,12 +78,10 @@ See [BUILD.md](BUILD.md) for dependencies and build instructions (`build\build.b
 
 ## Compatibility and limitations
 
-- Designed for compatible GIGABYTE G6 KF / CLEVO single-zone keyboards.
-- Not a per-key or multi-zone lighting controller.
-- Hardware compatibility varies; untested systems are not guaranteed to work.
-- The app cannot read back the physical LED state.
+- Verified on **GIGABYTE G6 KF** single-zone RGB laptops; extensible architecture in `engine/` supports additional adapters cleanly (`Protocol-supported` / `Experimental` tiers).
+- Physical hardware LED state cannot be read back on write-only ACPI-WMI keyboards.
 
-See [DEVICE_COMPATIBILITY.md](DEVICE_COMPATIBILITY.md) for details.
+See [DEVICE_COMPATIBILITY.md](DEVICE_COMPATIBILITY.md) and [engine/COMPATIBILITY.md](engine/COMPATIBILITY.md) for details.
 
 ## Project information
 

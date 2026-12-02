@@ -1,0 +1,46 @@
+{
+  "timestamp": "2026-12-02 12:34:18",
+  "is_admin": false,
+  "steps": [
+    {
+      "step": "error",
+      "ok": false,
+      "error": "PrivilegeError: Administrator privileges are required to open ACPI-WMI block ABBC0F6D-8EA1-11D1-00A0-C90629100000 (Win32 error 5)."
+    }
+  ],
+  "success": false,
+  "error": "PrivilegeError: Administrator privileges are required to open ACPI-WMI block ABBC0F6D-8EA1-11D1-00A0-C90629100000 (Win32 error 5).",
+  "detection": {
+    "smbios": {
+      "manufacturer": "GIGABYTE",
+      "product": "G6 KF",
+      "family": "GIGABYTE",
+      "bios_version": "FD12"
+    },
+    "pci_subsystems": [
+      "A5531558"
+    ],
+    "acpi": {
+      "pnp0c14": true,
+      "clv0001": true,
+      "clv0002": true
+    },
+    "wmi_block_available": true,
+    "controllable_devices": [
+      {
+        "id": "clevo_internal_kb",
+        "name": "GIGABYTE G6 KF Keyboard",
+        "short_name": "G6 KF Keyboard",
+        "transport": "Windows ACPI-WMI (WMBB)",
+        "zones": "Single-Zone RGB",
+        "connected": true,
+        "controllable": true,
+        "status": "Needs admin",
+        "instance_id": "*PNP0303",
+        "engine_target": "keyboard"
+      }
+    ],
+    "unsupported_count": 1
+  },
+  "closed_cleanly": true
+}

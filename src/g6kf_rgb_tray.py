@@ -1,10 +1,9 @@
-"""G6 KF RGB - modern Tk frontend for the unmodified CLEVO keyboard engine."""
+"""G6 KF RGB - modern Tk frontend powered exclusively by the Universal Independent RGB Engine."""
 
 import ctypes
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import threading
@@ -12,9 +11,22 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
+
+_SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.dirname(_SRC_DIR)
+for _p in (_SRC_DIR, _REPO_ROOT):
+    if _p and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from engine.compatibility import build_compatibility_matrix  # noqa: E402
+from engine.core.color import hex_to_rgb, scale_rgb  # noqa: E402
+from engine.diagnostics.probe import build_diagnostics_report, format_diagnostics_text  # noqa: E402
+from engine.effects import UniversalEffectRenderer  # noqa: E402
+from engine.workers import MultiDeviceCoordinator  # noqa: E402
+
 from effect_library import registry, default_parameters, validate_parameters, render_global, ui_speed_to_engine, effect_cycle_seconds, auto_cycle_color, parse_hex, resolve_legacy_effect
 from cycle_color import RandomCycleTracker
-from device_manager import DeviceManager, locate_engine_assets
+from device_manager import DeviceManager
 from reactive_input import ReactiveInputTracker
 from modern_ui import APP_VERSION, build_ui
 import schedules
@@ -34,12 +46,10 @@ def base_dir():
         return parent
     return here
 
-ENGINE_DIR = os.path.join(base_dir(), 'engine')
 ICON_DIR = os.path.join(base_dir(), 'assets')
 ICON_ICO = os.path.join(ICON_DIR, 'g6kf_icon.ico')
 ICON_PNG = os.path.join(ICON_DIR, 'g6kf_icon_256.png')
 APP_USER_MODEL_ID = 'G6KF.RGB.ControlCenter'
-ENGINE = os.path.join(ENGINE_DIR, 'CLEVO_KeyboardColour.exe')
 HARDWARE_FRAME_INTERVAL = 0.25
 SOFTWARE_TRANSITION_SECONDS = 0.75
 PREVIEW_FRAME_INTERVAL = 0.033
@@ -106,67 +116,14 @@ def relaunch_admin():
         args = ''
     ctypes.windll.shell32.ShellExecuteW(None, 'runas', exe, args, None, 1)
 
-class Engine:
-    """Owns at most one engine process. Changing effect always stops the old one first."""
-    def __init__(self, log, assets_fn=None):
-        self.p = None
-        self.paused = False
-        self.log = log
-        self.assets_fn = assets_fn or (lambda: locate_engine_assets(ENGINE_DIR))
-
-    def stop(self):
-        if self.p and self.p.poll() is None:
-            if self.paused:
-                self._susp(False)
-            self.p.terminate()
-        self.p = None
-        self.paused = False
-
-    def run(self, args, wait=False):
-        self.stop()
-        assets = self.assets_fn()
-        exe_path = assets.get('exe_path')
-        dll_path = assets.get('dll_path')
-        exe_dir = assets.get('exe_dir') or ENGINE_DIR
-        if not exe_path or not os.path.exists(exe_path):
-            raise FileNotFoundError(ENGINE)
-        if not dll_path or not os.path.exists(dll_path):
-            raise FileNotFoundError('InsydeDCHU.dll missing next to engine or in OEM DriverStore')
-        self.p = subprocess.Popen(([exe_path] + args), cwd=exe_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, creationflags=134217728)
-        threading.Thread(target=self._pump, args=(self.p,), daemon=True).start()
-
-    def _pump(self, p):
-        for line in p.stdout:
-            self.log(line.rstrip())
-        self.log(f"[engine exited, code {p.wait()}]")
-
-    def _susp(self, on):
-        fn = ctypes.windll.ntdll.NtSuspendProcess if on else ctypes.windll.ntdll.NtResumeProcess
-        h = ctypes.windll.kernel32.OpenProcess(2048, False, self.p.pid)
-        fn(h)
-        ctypes.windll.kernel32.CloseHandle(h)
-
-    def pause(self):
-        if self.p and self.p.poll() is None and not self.paused:
-            self._susp(True)
-            self.paused = True
-            return None
-        return None
-
-    def resume(self):
-        if self.p and self.paused:
-            self._susp(False)
-            self.paused = False
-            return None
-        return None
-
 class SoftwareAnimator:
-    """One bounded worker computes global RGB frames while a coalescing writer serializes CLEVO writes."""
-    def __init__(self, log, preview, assets_fn=None, target_device_fn=None):
+    """One bounded worker computes global/zone RGB frames while a coalescing writer dispatches via Universal Coordinator."""
+    def __init__(self, log, preview, target_device_fn=None, coordinator_fn=None, renderer=None):
         self.log = log
         self.preview = preview
-        self.assets_fn = assets_fn or (lambda: locate_engine_assets(ENGINE_DIR))
         self.target_device_fn = target_device_fn or (lambda: None)
+        self.coordinator_fn = coordinator_fn or (lambda: None)
+        self.renderer = renderer
         self._lock = threading.Lock()
         self._hw_cond = threading.Condition(self._lock)
         self._hw_pending = None
@@ -433,7 +390,7 @@ class SoftwareAnimator:
                         run_seed=state.get('run_seed', 1),
                         reactive_state=reactive_state,
                     )
-                    scale = 1.0 if effect_id in NATIVE_IDS else state['brightness'] / 100.0
+                    scale = state['brightness'] / 100.0
                     rgb = tuple(round(c * scale) for c in rgb)
                     transition_from = state.get('transition_from')
                     transition_started = state.get('transition_started')
@@ -486,68 +443,66 @@ class SoftwareAnimator:
             self.preview(color)
 
     def _send(self, state, color, target_device=None):
-        assets = self.assets_fn()
-        exe_path = assets.get('exe_path')
-        dll_path = assets.get('dll_path')
-        exe_dir = assets.get('exe_dir') or ENGINE_DIR
-        if (not exe_path or not os.path.exists(exe_path) or not dll_path or not os.path.exists(dll_path)):
-            self.log('Engine or required DLL is missing.')
+        coord = self.coordinator_fn()
+        did = target_device['id'] if target_device else 'clevo_internal_kb'
+        worker = coord.get_worker(did) if coord is not None else None
+        if worker is None:
+            self.log(f'Universal RGB Engine has no active driver worker for device {did!r}.')
             self.stop(state['generation'])
             return False
-        cmd_Verb = 'lightbar' if (target_device and target_device.get('engine_target') == 'lightbar') else 'colour'
-        proc = None
         try:
             with self._lock:
                 if not self._state or state['generation'] != self._generation:
                     return False
-                proc = subprocess.Popen([exe_path, cmd_Verb, color[1:]], cwd=exe_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=134217728)
-                self._process = proc
-            output = proc.communicate(timeout=2.5)[0].decode(errors='replace').strip()
+            rgb = hex_to_rgb(color)
+            caps = worker.driver.get_capabilities()
+            if caps.multi_zone_rgb and caps.zone_count > 1 and self.renderer is not None and state.get('id'):
+                elapsed = max(0.0, time.monotonic() - state['started'])
+                frame = self.renderer.render_frame(
+                    state['id'],
+                    elapsed,
+                    caps,
+                    base_color_hex=state['base'],
+                    params=state['params'],
+                    seed=state.get('run_seed', 1),
+                    cycle_tracker=self._cycle_tracker,
+                )
+                bright = state.get('brightness', 100)
+                scaled_zones = {z: scale_rgb(c, bright) for z, c in frame.zone_colors.items()}
+                if scaled_zones:
+                    worker.submit_control('set_zone_colors', scaled_zones, wait=True)
+                else:
+                    worker.submit_control('set_color', rgb, wait=True)
+            else:
+                worker.submit_control('set_color', rgb, wait=True)
             with self._lock:
-                if self._process is proc:
-                    self._process = None
-                current = bool((self._state and state['generation'] == self._generation))
-            low = output.lower()
-            if proc.returncode == 0 and 'not supported' not in low and 'does not support' not in low:
-                with self._lock:
-                    self._last_hardware_color = color
-            if not current:
-                return False
-            if proc.returncode or 'not supported' in low or 'does not support' in low:
-                self.log(((output[-1000:] or 'Hardware command failed.') + f" (exit {proc.returncode})"))
-                self.stop(state['generation'])
-                return False
+                if not self._state or state['generation'] != self._generation:
+                    return False
+                self._last_hardware_color = color
             if self._accepted_generation != state['generation']:
                 self._accepted_generation = state['generation']
-                self.log('CLEVO accepted global colour output; physical result has no readback.')
+                iface = worker.driver.get_diagnostics().get('transport_name') or worker.driver.driver_id
+                self.log(f'Universal Engine accepted global colour output ({iface}); physical result has no readback.')
             return True
-        except subprocess.TimeoutExpired:
-            if proc:
-                proc.kill()
-            self.log('Hardware colour command timed out.')
-            self.stop(state['generation'])
-            return False
         except Exception as exc:
-            self.log(('Could not apply effect output: ' + str(exc)))
+            self.log('Hardware output error: ' + str(exc))
             self.stop(state['generation'])
             return False
-        finally:
-            if proc:
-                with self._lock:
-                    if self._process is proc:
-                        self._process = None
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.configure(bg=BG)
         self._set_alpha(0.0)    # invisible while the UI is built and painted: no default-white window flashing at start-up
-        self.ENGINE = ENGINE
-        self.ENGINE_DIR = ENGINE_DIR
         self.ICON_ICO, self.ICON_PNG = ICON_ICO, ICON_PNG
         self.is_admin = is_admin
-        self.device_manager = DeviceManager(engine_dir_hint=ENGINE_DIR, is_admin_fn=is_admin)
-        self.eng = Engine(self.log_line, assets_fn=self._engine_assets)
+        self.device_manager = DeviceManager(is_admin_fn=is_admin)
+        self.hw_renderer = UniversalEffectRenderer()
+        self.coordinator = MultiDeviceCoordinator(
+            min_frame_interval_s=HARDWARE_FRAME_INTERVAL,
+            on_error=lambda did, exc: self.log_line(f'[{did}] Engine error: {exc}'),
+            on_log=self.log_line,
+        )
         self.rgb = (129, 92, 255)
         self.preview_color = '#815CFF'
         self.EFFECTS = EFFECTS
@@ -603,7 +558,8 @@ class App(tk.Tk):
             if cid:
                 migrated_settings.setdefault(cid, validate_parameters(cid, merged))
         self.effect_settings = migrated_settings
-        loaded_preferences = saved.get('preferences', {}) if isinstance(saved.get('preferences', {}), dict) else {}
+        loaded_preferences = dict(saved.get('preferences', {})) if isinstance(saved.get('preferences', {}), dict) else {}
+        loaded_preferences.pop('engineMode', None)
         self.preferences = {**DEFAULT_SETTINGS, **loaded_preferences}
         for key in ('launchOnStartup', 'startMinimized', 'minimizeToTray', 'closeToTray', 'pageTransitions', 'restoreLastLighting', 'rememberLastEffect', 'sleepTimerEnabled'):
             if not type(self.preferences.get(key)) is not bool:
@@ -667,13 +623,15 @@ class App(tk.Tk):
         if saved.get('selectedDevice'):
             self.device_manager.selected_device_id = str(saved['selectedDevice'])
         self.device_manager.detect_devices()
+        self.sync_engine_devices()
         self._apply_loaded_device_state(self.device_manager.selected_device_id)
         self.build()
         self.animator = SoftwareAnimator(
             self.log_line,
             self.queue_preview,
-            assets_fn=self._engine_assets,
             target_device_fn=self.selected_device,
+            coordinator_fn=lambda: self.coordinator,
+            renderer=self.hw_renderer,
         )
         if self._parameter_scale_migrated or self._default_values_migrated:
             self.save_effect_settings()
@@ -684,7 +642,7 @@ class App(tk.Tk):
         self._schedule_job = self.after(3000, self._schedule_tick)
         self._ui_pump_job = self.after(50, self._pump_ui_queues)
         if not is_admin():
-            self.log_line('WARNING: not running as administrator - engine will fail.')
+            self.log_line('WARNING: not running as administrator - hardware WMI-ACPI writes require elevation.')
         if self.preferences.get('startMinimized', False):
             self.after_idle(self._start_hidden)
         else:
@@ -832,9 +790,6 @@ class App(tk.Tk):
         k = (self.bright.get() / 100)
         return ('%02X' * 3 % tuple((int((c * k)) for c in self.rgb)))
 
-    def _engine_assets(self):
-        return self.device_manager.assets if hasattr(self, 'device_manager') else locate_engine_assets(ENGINE_DIR)
-
     def selected_device(self):
         return self.device_manager.get_selected_device() if hasattr(self, 'device_manager') else None
 
@@ -880,7 +835,6 @@ class App(tk.Tk):
             return None
         # Stop outgoing animation worker before loading the new device state so no stale frames cross devices
         self.animator.stop()
-        self.eng.stop()
         self.active_effect_id = None
         if prev_id != dev['id']:
             self._apply_loaded_device_state(dev['id'])
@@ -905,10 +859,64 @@ class App(tk.Tk):
         self.refresh_tray_menu()
         return dev
 
+    def sync_engine_devices(self):
+        matches = getattr(self.device_manager, 'matches', None) or []
+        self.coordinator.sync_matches(matches)
+
+    def get_hardware_diagnostics(self):
+        dev = self.selected_device()
+        did = dev['id'] if dev else 'clevo_internal_kb'
+        worker = self.coordinator.get_worker(did) if hasattr(self, 'coordinator') else None
+        drv_diag = worker.driver.get_diagnostics() if worker else {}
+        w_metrics = worker.get_metrics() if worker else {}
+        disc = getattr(self.device_manager, 'discovery_result', None) or {}
+        ctx = disc.get('context', {})
+        specs = drv_diag.get('specs') or {}
+        detector_tuple = None
+        if disc:
+            detector_tuple = (
+                disc.get('devices', []),
+                disc.get('unsupported', []),
+                {
+                    'smbios': ctx.get('smbios', {}),
+                    'pci_subsystems': ctx.get('pci_subsystems', []),
+                    'acpi': ctx.get('acpi', {}),
+                    'wmi_block_available': ctx.get('wmi_block_available', False),
+                    'is_admin': ctx.get('is_admin', is_admin()),
+                },
+            )
+        return build_diagnostics_report(
+            engine_mode='independent',
+            active_interface=dev.get('transport', 'None') if dev else 'None',
+            initialized=bool(drv_diag.get('initialized', False)),
+            last_command=str(drv_diag.get('last_command') or 'None'),
+            last_command_time=drv_diag.get('last_command_time'),
+            last_error=str(drv_diag.get('last_error') or 'None'),
+            communication_status='Ready' if drv_diag.get('initialized') else ('Idle' if dev else 'No supported device'),
+            commands_sent=int(drv_diag.get('commands_sent', 0)),
+            commands_failed=int(drv_diag.get('commands_failed', 0)),
+            coalesced_frames=int(w_metrics.get('coalesced_frames', 0)),
+            bios_features_1=drv_diag.get('bios_features_1'),
+            keyboard_type_code=specs.get('keyboard_type_code'),
+            detector_result=detector_tuple,
+        )
+
+    def get_hardware_diagnostics_text(self):
+        return format_diagnostics_text(self.get_hardware_diagnostics())
+
+    def get_compatibility_matrix(self):
+        disc = getattr(self.device_manager, 'discovery_result', None) or {}
+        return build_compatibility_matrix(
+            detected_devices=disc.get('devices', []),
+            unsupported_devices=self.device_manager.unsupported_devices,
+            g6kf_physically_verified=True,
+        )
+
     def refresh_devices(self, async_mode=True):
         def finish(_devs=None):
             if self.quitting:
                 return
+            self.sync_engine_devices()
             if hasattr(self, 'ui'):
                 if hasattr(self.ui, 'refresh_device_selector'):
                     self.ui.refresh_device_selector()
@@ -924,7 +932,7 @@ class App(tk.Tk):
     def set_device_connected(self, device_id, connected, reason=None):
         self.device_manager.set_device_connected(device_id, connected, reason=reason)
         if not connected and self.device_manager.selected_device_id == device_id:
-            self.eng.stop()
+            self.animator.stop()
         if hasattr(self, 'ui'):
             if hasattr(self.ui, 'refresh_device_selector'):
                 self.ui.refresh_device_selector()
@@ -936,22 +944,32 @@ class App(tk.Tk):
         if dev is not None and not dev.get('connected', True):
             self.log_line(f"Skipped command: device '{dev['name']}' is {dev.get('status', 'disconnected')}.")
             return None
-        if not is_admin():
-            self.ui.alert('Administrator required', 'Restart the app as administrator.')
+        needs_admin = True
+        for m in getattr(self.device_manager, 'matches', []):
+            if dev and m.device_id == dev.get('id'):
+                needs_admin = bool(m.requires_admin)
+                break
+        if dev is not None and not getattr(self.device_manager, 'matches', []):
+            needs_admin = bool(dev.get('requires_admin', True))
+        if needs_admin and not is_admin():
+            self.ui.alert('Administrator required', 'Restart the app as administrator to write directly to hardware.')
             return None
+        did = dev['id'] if dev else 'clevo_internal_kb'
         self.log_line(('> ' + ' '.join(args)))
         try:
-            self.eng.run(args, wait)
-        except FileNotFoundError as e:
-            self.ui.alert('Engine missing', f"{e}\nKeep the engine folder beside the app or install the OEM Control Center driver.")
-        except OSError as e:
-            self.ui.alert('Cannot start engine', str(e))
+            if args == ['backlight', 'on']:
+                self.coordinator.set_lighting_state(did, True, wait=wait)
+            elif args == ['backlight', 'off']:
+                self.coordinator.set_lighting_state(did, False, wait=wait)
+            elif len(args) >= 2 and args[0] in ('colour', 'lightbar'):
+                self.coordinator.set_color(did, hex_to_rgb(args[1]), wait=wait)
+        except Exception as e:
+            self.ui.alert('Hardware command failed', str(e))
         return None
 
     def apply_static(self):
         self.previous_color = '%02X' * 3 % self.rgb
         self.animator.stop()
-        self.eng.stop()
         self.active_effect_id = None
         self.effect_paused = False
         was_off = not self.light_on
@@ -1002,19 +1020,13 @@ class App(tk.Tk):
         if 'once' in params:
             params['once'] = self.once.get()
         self.preferences.update({'lastMode': 'theme', 'color': ('%02X' * 3 % self.rgb), 'brightness': int(self.bright.get())})
-        self.eng.stop()
-        self.animator.start(effect_id, ('#%02X%02X%02X' % self.rgb), self.bright.get(), params, send_hardware=(effect['execution'] == 'software' and (not was_off)))
+        self.animator.start(effect_id, ('#%02X%02X%02X' % self.rgb), self.bright.get(), params, send_hardware=(not was_off))
         self._reschedule_ui_pump(fast=True)
         if was_off:
             self.go(['backlight', 'on'])
             self.after(350, (lambda: self.start_theme(effect_id=effect_id, _after_light=True)))
-        elif effect['execution'] == 'native':
-            args = ['theme', effect_id, '--speed', str(ui_speed_to_engine(self.speed.get()))]
-            if self.once.get() and 'once' in params:
-                args.append('--once')
-            self.go(args)
         else:
-            self.log_line((('Started ' + effect['name']) + ' · software global RGB output.'))
+            self.log_line((('Started ' + effect['name']) + ' · Universal Independent RGB output.'))
         if hasattr(self, 'ui'):
             self.ui.update_selection()
             self.ui.update_lighting_button()
@@ -1048,24 +1060,8 @@ class App(tk.Tk):
         if hasattr(self, 'ui') and key in ('random_after_cycle', 'random_color_mode', 'random_transition'):
             self.ui.refresh_effect_parameter_visibility()
         if self.active_effect_id == self.selected_effect_id:
-            if key == 'speed' and self.effect_by_id[self.active_effect_id]['execution'] == 'native':
-                if hasattr(self, '_restart_job'):
-                    self.after_cancel(self._restart_job)
-                self._restart_job = self.after(250, self._restart_native)
-                return None
             reset_cycle = key in ('auto_color', 'random_after_cycle', 'random_color_mode', 'random_palette', 'random_min_intensity', 'avoid_consecutive_repeat', 'speed', 'bpm', 'color_a')
             self.animator.update(params=params, brightness=self.bright.get(), base_color=('#%02X%02X%02X' % self.rgb), reset_auto_color_cycle=reset_cycle)
-            return None
-
-    def _restart_native(self):
-        if not self.active_effect_id:
-            return None
-        effect = self.effect_by_id[self.active_effect_id]
-        if effect['execution'] == 'native':
-            args = ['theme', effect['id'], '--speed', str(ui_speed_to_engine(self.speed.get()))]
-            if self.once.get() and 'once' in self._effect_params(effect['id']):
-                args.append('--once')
-            self.go(args)
             return None
 
     def on_speed(self, _value=None):
@@ -1079,11 +1075,6 @@ class App(tk.Tk):
             self.speed_value.set(f"{params['speed']} / 1000")
         self.queue_save_effects()
         if self.active_effect_id == self.selected_effect_id:
-            if self.effect_by_id[self.active_effect_id]['execution'] == 'native':
-                if hasattr(self, '_restart_job'):
-                    self.after_cancel(self._restart_job)
-                self._restart_job = self.after(250, self._restart_native)
-                return None
             self.animator.update(params=params, reset_auto_color_cycle=bool(params.get('auto_color')))
             return None
 
@@ -1096,7 +1087,7 @@ class App(tk.Tk):
         params['once'] = self.once.get()
         self.queue_save_effects()
         if self.active_effect_id == self.selected_effect_id:
-            self._restart_native()
+            self.animator.update(params=params)
             return None
 
     def on_brightness(self, _value=None):
@@ -1128,7 +1119,6 @@ class App(tk.Tk):
     def toggle_lighting(self):
         if self.light_on:
             self.animator.stop()
-            self.eng.stop()
             self.active_effect_id = None
             self.effect_paused = False
             self.light_on = False
@@ -1347,6 +1337,7 @@ class App(tk.Tk):
         prefs = document.get('preferences')
         if not isinstance(prefs, dict):
             raise ValueError('The backup must contain a preferences object.')
+        prefs = {k: v for k, v in prefs.items() if k != 'engineMode'}
         extra = (set(prefs) - LEGACY_PREFERENCE_KEYS)
         if extra:
             raise ValueError(('Unsupported preference fields: ' + ', '.join(sorted(extra))))
@@ -1451,6 +1442,7 @@ class App(tk.Tk):
             raise
         else:
             self.preferences = candidate
+            self.refresh_devices(async_mode=False)
             self.ui.refresh_preferences()
             if not clean['sleepTimerEnabled']:
                 self.cancel_sleep_timer()
@@ -1713,7 +1705,6 @@ class App(tk.Tk):
 
     def stop_effect(self):
         self.animator.stop()
-        self.eng.stop()
         self.active_effect_id = None
         self.effect_paused = False
         self.set_preview(('#%02X%02X%02X' % self.rgb))
@@ -1728,7 +1719,6 @@ class App(tk.Tk):
         if not self.active_effect_id:
             return None
         self.animator.pause()
-        self.eng.pause()
         self.effect_paused = True
         if hasattr(self, 'ui'):
             self.ui.update_selection()
@@ -1738,7 +1728,6 @@ class App(tk.Tk):
         if not self.active_effect_id:
             return None
         self.animator.resume()
-        self.eng.resume()
         self.effect_paused = False
         if hasattr(self, 'ui'):
             self.ui.update_selection()
@@ -2010,7 +1999,7 @@ class App(tk.Tk):
             return None
         self.quitting = True
         self.cancel_sleep_timer()
-        for attr in ('_schedule_job', '_effect_save_job', '_brightness_job', '_restart_job', '_tray_menu_job', '_ui_pump_job'):
+        for attr in ('_schedule_job', '_effect_save_job', '_brightness_job', '_tray_menu_job', '_ui_pump_job'):
             job = getattr(self, attr, None)
             if job:
                 try:
@@ -2026,7 +2015,11 @@ class App(tk.Tk):
             except Exception:
                 pass
         self.animator.close()
-        self.eng.stop()
+        if hasattr(self, 'coordinator'):
+            try:
+                self.coordinator.shutdown_all()
+            except Exception:
+                pass
         if self.tray_icon:
             try:
                 self.tray_icon.stop()
@@ -2062,7 +2055,7 @@ def set_app_identity():
 if __name__ == "__main__":
     set_app_identity()
     enable_high_dpi()
-    if os.name == 'nt' and not is_admin():
+    if os.name == 'nt' and not is_admin() and os.environ.get('G6KF_NO_RELAUNCH') != '1':
         relaunch_admin()
         sys.exit()
     app = App()

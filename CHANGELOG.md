@@ -4,6 +4,21 @@ All notable verified changes documented for **G6 KF RGB Control Centre** are rec
 
 ---
 
+## [3.0.0-independent] — Universal Independent RGB Hardware Engine
+
+### Added
+- **Independent Self-Owned Windows Hardware Engine (`engine/`)**: Replaces runtime reliance on `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` via direct `WmiAcpiWin32Transport` communication with Windows inbox `wmiacpi.sys` (`ACPI\PNP0C14\0`, GUID `ABBC0F6D-8EA1-11D1-00A0-C90629100000`, `WMBB / SCMD 0x67`).
+- **Modular Multi-Vendor Architecture**: Added `RgbDriver` contract, validation (`engine/drivers/validation.py`), fault-isolated `DriverRegistry`, pure Win32 HID transport (`engine/hardware/hid_win32.py` via `setupapi.dll` + `hid.dll`), Windows 11 Dynamic Lighting probe (`engine/hardware/winrt_lamparray.py`), multi-bus `DiscoveryPipeline`, `UniversalEffectRenderer` across all `60` effects & `11` categories (including pure-Python execution of all `9` `Native CLEVO` modes), `ProfileStore`, coalescing `HardwareWorker`, `MultiDeviceCoordinator`, and `UniversalRgbFacade`.
+- **Honest Multi-Vendor Compatibility Matrix (`engine/compatibility/matrix.py`)**: Strict three-tier classification (`Verified` for physically verified Gigabyte G6 KF; `Protocol-supported` / `Experimental` for other models) accessible via **Settings -> Hardware Status -> Diagnostics & Matrix**, plus non-RGB USB HID keyboard filtering (e.g., `VID_1A2C&PID_4224`).
+- **Physical Acceptance Verified (`2026-12-02`)**: Verified live Gigabyte G6 KF keyboard colour writes (`#FF0000`, `#00FF00`, `#0000FF`, `#FF6600`, `#815CFF`), hardware brightness (`25%`, `60%`, `100%`), power OFF/ON recovery, 6.0s animation benchmark (`40` commands, `0` errors, `3.91%` avg CPU, BIOS `0x04690025`, `1-Zone RGB`), and elevated isolated `--onefile` EXE launch without proprietary binaries.
+- **Engine Documentation & Diagnostics**: Added `engine/README.md`, `ARCHITECTURE.md`, `HARDWARE_PROTOCOL.md`, `COMPATIBILITY.md`, `SAFETY.md`, `TESTING.md`, `DRIVER_DEVELOPMENT.md`, `docs/ORIGINAL_ENGINE_ANALYSIS.md`, and `engine/diagnostics/run_physical_acceptance.py`.
+
+### Changed & Improved
+- **Single Active Hardware Engine Architecture**: Retired the legacy `CLEVO_KeyboardColour.exe` / `InsydeDCHU.dll` execution path, `engine/hardware/legacy_cli.py`, `src/device_manager.locate_engine_assets()`, and the dual-backend switcher in Settings so the Universal Independent RGB Engine is the sole active hardware backend across all UI controls, presets, sleep timers, and animations.
+- **Proprietary-Free Standalone Builds (`build/build.bat`, `build/build_onefile.bat`)**: Packages `engine` submodules cleanly into PYZ without bundling `CLEVO_KeyboardColour.exe`, `InsydeDCHU.dll`, or `engine/tests`.
+
+---
+
 ## [2.0.0] — Effects Upgrade & v2.0.0 Release
 
 ### Added

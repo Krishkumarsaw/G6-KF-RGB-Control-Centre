@@ -206,13 +206,14 @@ class SettingsPage(Page):
         K.autowrap(status, theme.px(16), 120)
 
         # ---- 6. Hardware Status
-        _hw_card, hardware = self._section(right, 'Hardware Status', 'Bundled CLEVO engine & Windows elevation status (no hardware readback).', icon='cpu')
+        _hw_card, hardware = self._section(right, 'Hardware Status', 'Universal Independent RGB Engine & device compatibility status (no colour readback).', icon='cpu')
         diag = K.Card(hardware, theme, surface='CARD', fill='CARD_SUB', border='BORDER', radius=10, pad=12)
         diag.pack(fill='x')
         line = K.frame(theme, diag.body, 'CARD_SUB')
         line.pack(fill='x')
         self.engine_pill = Pill(line, theme, 'Ready', 'OK', 'OK_SOFT', 'CARD_SUB', dot=True)
         self.engine_pill.pack(side='left')
+        K.RButton(line, theme, 'Diagnostics & Matrix', self.show_hardware_diagnostics, kind='ghost', icon='info', size='small', surface='CARD_SUB').pack(side='right')
         conn = K.label(theme, diag.body, '', 'small', 'TEXT2', 'CARD_SUB', anchor='w', justify='left', textvariable=ui.connection_text)
         conn.pack(fill='x', pady=(theme.px(8), 0))
         K.autowrap(conn, theme.px(16), 120)
@@ -233,7 +234,7 @@ class SettingsPage(Page):
         ab_col = K.frame(theme, ab_row, 'CARD')
         ab_col.pack(side='left', fill='x', expand=True)
         K.label(theme, ab_col, 'G6 KF RGB Control Centre  ·  v%s' % APP_VERSION, 'body_b', 'TEXT', 'CARD', anchor='w').pack(fill='x')
-        K.label(theme, ab_col, '%d single-zone effects  ·  CLEVO engine integration' % len(app.EFFECTS), 'small', 'TEXT2', 'CARD', anchor='w').pack(fill='x', pady=(theme.px(2), 0))
+        K.label(theme, ab_col, '%d RGB effects  ·  Universal Independent RGB Engine' % len(app.EFFECTS), 'small', 'TEXT2', 'CARD', anchor='w').pack(fill='x', pady=(theme.px(2), 0))
         K.label(theme, ab_col, 'Settings and presets stored locally · Made by @krishkumarsaw', 'caption', 'TEXT3', 'CARD', anchor='w').pack(fill='x', pady=(theme.px(3), 0))
 
         self.refresh_status()
@@ -473,6 +474,49 @@ class SettingsPage(Page):
             self.sleep_status.configure(text=text)
 
     # ------------------------------------------------------------------ status / prefs
+    def show_hardware_diagnostics(self):
+        ui, theme, app = self.ui, self.ui.theme, self.ui.app
+        diag_text = app.get_hardware_diagnostics_text() if hasattr(app, 'get_hardware_diagnostics_text') else 'Diagnostics unavailable.'
+        matrix = app.get_compatibility_matrix() if hasattr(app, 'get_compatibility_matrix') else {}
+        lines = [diag_text, '', '--- Universal Driver Compatibility Matrix ---']
+        for item in matrix.get('entries', ()):
+            lines.append(f"[{item['status']}] {item['manufacturer']} — {item['device_family']} ({item['bus_protocol']})")
+        unsupported = matrix.get('unsupported_attached', ())
+        if unsupported:
+            lines.extend(['', '--- Non-RGB / Unsupported Attached HID Devices ---'])
+            for u in unsupported:
+                lines.append(f"- {u.get('name', 'Unknown')}: {u.get('reason', 'No RGB interface')}")
+        report = '\n'.join(lines)
+
+        dialog = K.Dialog(ui, 'Hardware Diagnostics & Compatibility Matrix', width=640)
+        p = theme.p
+        box = tk.Text(
+            dialog.body,
+            height=20,
+            wrap='word',
+            bg=p['CARD_SUB'],
+            fg=p['TEXT'],
+            insertbackground=p['TEXT'],
+            relief='flat',
+            bd=8,
+            font=('Consolas', 9),
+        )
+        box.insert('1.0', report)
+        box.configure(state='disabled')
+        box.pack(fill='both', expand=True, pady=(theme.px(2), theme.px(6)))
+
+        def copy_report():
+            try:
+                ui.root.clipboard_clear()
+                ui.root.clipboard_append(report)
+                ui.notify('Diagnostics copied to clipboard.', 'ok')
+            except tk.TclError:
+                pass
+
+        dialog.add_button('Copy Report', copy_report, 'ghost')
+        ok = dialog.add_button('Close', lambda: dialog.close(True), 'primary')
+        dialog.show(focus=ok)
+
     def refresh_status(self):
         if not self.built:
             return

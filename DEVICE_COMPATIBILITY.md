@@ -1,55 +1,53 @@
 # Device Compatibility
 
-> **Disclaimer:** This project is built specifically for compatible **single-zone CLEVO/GIGABYTE** laptop keyboard hardware controlled through `CLEVO_KeyboardColour.exe` (`CppKeyboardColour`) and `InsydeDCHU.dll`. Hardware behavior varies across BIOS revisions, EC firmware, and keyboard hardware types. Compatibility on untested laptop models is **not guaranteed**.
+> **Disclaimer:** **G6 KF RGB Control Centre** uses the modular Universal Independent RGB Engine (`engine/`) with strict three-tier verification (`Verified` / `Protocol-supported` / `Experimental`). Only tested hardware claims `Verified` status; see [`engine/COMPATIBILITY.md`](engine/COMPATIBILITY.md) and **Settings -> Hardware Status -> Diagnostics & Matrix**.
 
 ---
 
-## 1. Confirmed / Primary Target Configuration
+## 1. Verified Primary Target Configuration (Gigabyte G6 KF)
 
 | Component | Details |
 | :--- | :--- |
-| **Target Laptop** | **GIGABYTE G6 KF** (CLEVO-based chassis, single-zone backlit keyboard) |
-| **Operating System** | Windows 11 (64-bit, tested environment) |
-| **Control Interface** | `CLEVO_KeyboardColour.exe` (`1.26.0905`) + `InsydeDCHU.dll` (`1.0.0.1`) |
-| **Hardware Bus** | Windows WMI `ROOT\WMI` (`CLEVO_GET`, instance `ACPI\PNP0C14\0_0`, method `SetKBLED`) & Insyde DCHU (`SetDCHU_Data`) |
-| **Privilege Requirement** | **Windows Administrator** (auto-requests UAC elevation at launch) |
+| **Target Laptop** | **GIGABYTE G6 KF** (CLEVO-based chassis, BIOS FD12, PCI `A5531558`, single-zone RGB keyboard `*PNP0303`) |
+| **Verification Tier** | **Verified** (physical hardware & elevated `--onefile` EXE acceptance passed `2026-12-02`) |
+| **Operating System** | Windows 11 (64-bit) |
+| **Active Control Engine** | **Universal Independent Engine** (`ClevoAcpiWmiDriver` -> Win32 `advapi32.dll` -> `wmiacpi.sys`; sole active backend) |
+| **Hardware Bus** | Windows ACPI-WMI (`ACPI\PNP0C14\0`, GUID `ABBC0F6D-8EA1-11D1-00A0-C90629100000`, method `WMBB` -> `SCMD 0x67`, BRG color order) |
+| **Observed Telemetry** | BIOS Features `0x52 = 0x04690025`; Keyboard Type `0x0D = 1-Zone RGB`; `40` HW commands, `0` errors |
+| **Privilege Requirement** | **Windows Administrator** (required by Windows `wmiacpi.sys`; standard USB HID drivers run unprivileged) |
 
 ---
 
-## 2. Potentially Compatible Devices (**Untested**)
+## 2. Other Compatible Devices (`Protocol-supported` / `Experimental`)
 
-The underlying backend (`CLEVO_KeyboardColour.exe` + `InsydeDCHU.dll`) targets CLEVO OEM WMI/ACPI keyboard controllers. The following may work partially or fully, **but have NOT been tested by this project**:
+The Universal Independent Engine (`engine/`) uses modular hardware drivers with strict verification tiers (see [`engine/COMPATIBILITY.md`](engine/COMPATIBILITY.md)):
 
-- Other GIGABYTE **G5 / G6 / G7** series models built on CLEVO barebones with single-zone RGB or solid backlight.
-- Other CLEVO / Tongfang OEM laptops using `ACPI\PNP0C14\0_0` (`CLEVO_GET` / `SetKBLED`) and `InsydeDCHU.dll`.
-
-> ⚠️ Some CLEVO BIOS versions support static `colour <HEX6>` and `backlight on|off`, while rejecting certain hardware `theme <mode>` commands (`"<mode> animation is not supported on this system."` or `"This operation is not supported on this keyboard type."`). Software-rendered effects in **Effects Studio** bypass firmware theme support by sending coalesced `colour <HEX6>` updates at `0.25 s` intervals.
+- **Protocol-supported (untested on live hardware here):** Other GIGABYTE G5/G7/Clevo/Tongfang WMBB chassis (`1-Zone` / `3-Zone` KBTP), Windows 11 Dynamic Lighting (`LampArray`), QMK/VIA RawHID (`0xFF60`), ASUS ROG/TUF Aura (`0x5D`), Lenovo Legion 4-Zone (`0xCC 0x16`), and Razer Chroma (`90-byte` HID).
+- **Experimental (safe read-only stubs):** Gigabyte AORUS USB HID (`0x1044`), Corsair, Logitech, SteelSeries, MSI, HP OMEN, and Dell Alienware AlienFX.
 
 ---
 
 ## 3. Known Unsupported Hardware & Configurations
 
-- **Non-CLEVO / non-Insyde laptops** (e.g., ASUS Armoury Crate / Aura, Lenovo Legion / Vantage, MSI SteelSeries / Mystic Light, Razer Synapse, HP Omen, Dell AlienwareFX, Apple MacBooks).
-- **Per-key RGB / 4-zone hardware control**: While `CLEVO_KeyboardColour.exe` exposes internal CLI hooks (`colours`, `lightbar`), **G6 KF RGB Control Centre** targets **single-zone global keyboard colour** on confirmed GIGABYTE G6 KF hardware (`ACPI\*PNP0303` + `InsydeDCHU.dll`). Generic USB HID keyboards detected in PnP are filtered out from controllable device selection cleanly. Per-key addressing is not implemented.
-- **Linux / macOS**: Not supported (`winreg`, `ctypes.windll`, WMI/DCHU, and `pystray._win32` depend on Windows 10/11).
-- **Standard (non-Administrator) Windows sessions without UAC approval**: WMI/DCHU register writes fail without elevated privileges.
+- **Standard non-RGB USB HID keyboards** (e.g., `VID_1A2C&PID_4224`): Automatically detected and excluded with an explicit explanation in UI Diagnostics (`Standard USB HID keyboard, no RGB interface`).
+- **Linux / macOS:** Not supported (`winreg`, `ctypes.windll`, `advapi32.dll` ACPI-WMI, `hid.dll`, and `pystray._win32` require Windows 10/11).
+- **Non-elevated sessions on internal ACPI-WMI keyboards:** Writing via Windows `wmiacpi.sys` requires Administrator privileges. USB HID devices run unprivileged.
 
 ---
 
 ## 4. Requirements & Dependencies
 
 1. **Windows 10 / 11 (64-bit)**.
-2. **Administrator privileges** — the app checks `IsUserAnAdmin()` and invokes UAC elevation on startup because `CLEVO_KeyboardColour.exe` requires elevated WMI/DCHU access.
-3. **OEM Hotkey / Control Center / Insyde DCHU Driver** — if GIGABYTE/CLEVO ACPI & DCHU drivers are missing or disabled in BIOS/Device Manager, the engine will exit with `"This system is not supported."`.
-4. **Local `engine/` binaries** — `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` must sit beside the app (see [`engine/README.md`](engine/README.md)).
+2. **Administrator privileges** for internal ACPI-WMI keyboard writes (`wmiacpi.sys` returns `Win32 Error 5` when unelevated).
+3. **Standard Windows Inbox Drivers (`wmiacpi.sys`, `hid.dll`)** — zero proprietary `CLEVO_KeyboardColour.exe` or `InsydeDCHU.dll` binaries needed!
 
 ---
 
 ## 5. Hardware Limitations & Readback Behavior
 
-- **No hardware colour readback**: The CLEVO WMI/DCHU keyboard interface is write-only; software effects, the topbar pill, and the 3D keyboard preview reflect the active software state, not hardware sensor readback (as noted in the UI status: *"CLEVO accepted global colour output; physical result has no readback."*).
-- **Hardware write cadence**: Software animations update the 3D preview at ~30 FPS (`0.033 s`) while coalescing asynchronous `CLEVO_KeyboardColour.exe` writes at `0.25 s` intervals with `0.75 s` smoothstep static transitions to avoid saturating the EC/WMI bus.
-- **Safety-limited strobe**: The `strobe` effect caps flash rate at `2 Hz` (`ENGINE_DEFAULTS['flash_limit_hz'] = 2`).
+- **No physical colour readback on G6 KF:** The `SCMD 0x67` ACPI-WMI interface is write-only for active colour; UI previews and status lines show the last transmitted software colour honestly.
+- **Hardware write cadence:** Animations update the 3D preview at `~30 FPS` (`0.033 s`) while coalescing hardware writes in `HardwareWorker` at `0.25 s` intervals (`0.75 s` smoothstep static transitions).
+- **Safety-limited strobe:** `strobe` caps flash frequency at `2 Hz` (`flash_limit_hz = 2`).
 
 ---
 
@@ -57,8 +55,6 @@ The underlying backend (`CLEVO_KeyboardColour.exe` + `InsydeDCHU.dll`) targets C
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **"Engine missing" / "DLL missing"** | `CLEVO_KeyboardColour.exe` or `InsydeDCHU.dll` not in `engine/` | Follow [`engine/README.md`](engine/README.md) to place both files in `engine/`. |
-| **"Needs admin" / UAC prompt on startup** | Not running elevated | Approve the UAC elevation prompt so the engine can write ACPI/WMI registers. |
-| **Native theme shows "Unsupported" alert** | BIOS/EC does not implement that native `theme` mode | Switch to any software effect (**Single-Colour**, **Breathing**, **Atmosphere**, etc.), which use `colour <HEX6>` instead of firmware themes. |
-| **"This system is not supported."** | Missing CLEVO WMI `ACPI\PNP0C14\0_0` device or unsupported hardware | Verify GIGABYTE Control Center / OEM ACPI hotkey driver is installed; otherwise hardware is incompatible. |
-| **Windows Defender flags unsigned engine binary** | Neither `CLEVO_KeyboardColour.exe` nor PyInstaller EXE is Authenticode-signed | Review source and build locally from [`BUILD.md`](BUILD.md). |
+| **"Needs admin" status / Win32 Error 5** | Not running elevated | Right-click -> **Run as administrator** (or approve UAC prompt on startup). |
+| **External keyboard listed under Unsupported** | Standard HID keyboard with no RGB interface (e.g., `1A2C:4224`) | Expected behavior; standard keyboards without RGB interfaces cannot be RGB-controlled. |
+| **Hardware write fails or hardware unavailable** | Device lacks supported ACPI-WMI or HID protocol | Open **Settings -> Hardware Status -> Diagnostics & Matrix** to inspect detected interfaces. |

@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     ctypes = None
 
-APP_VERSION = '2.0.0'
+APP_VERSION = '3.0.0'
 SLIDE_PIXELS = 24
 SLIDE_SECONDS = 0.22          # 220ms silky page glide when animations are enabled
 COMPACT_BELOW = 1040          # window width (device-independent px) under which the sidebar collapses to icons
@@ -499,7 +499,7 @@ class ModernUI(DialogsMixin):
         self.status_dot.pack(side='left')
         self.status_label = K.label(theme, self.status_box, 'Ready', 'small_b', 'TEXT', 'CARD_SUB')
         self.status_label.pack(side='left', padx=(theme.px(8), 0))
-        self.status_sub = K.label(theme, self.status_card.body, 'CLEVO Engine', 'caption', 'TEXT3', 'CARD_SUB', anchor='w')
+        self.status_sub = K.label(theme, self.status_card.body, 'RGB Engine', 'caption', 'TEXT3', 'CARD_SUB', anchor='w')
         self.status_sub.pack(fill='x', pady=(theme.px(3), 0))
         for w in (self.status_box, self.status_dot, self.status_label, self.status_sub):
             w.configure(cursor='hand2')
@@ -1367,27 +1367,31 @@ class ModernUI(DialogsMixin):
         if sel:
             tip = f"{sel.get('name', 'Keyboard')} · {sel.get('status', 'Ready')} ({sel.get('zones', 'Single-Zone RGB')}, {sel.get('transport', 'Local')})"
             if unsupported:
-                tip += f"\nDetected {len(unsupported)} external HID device(s) (not CLEVO RGB compatible)"
+                tip += f"\nDetected {len(unsupported)} external HID device(s) (no supported RGB interface)"
         else:
-            tip = 'No compatible CLEVO/GIGABYTE RGB keyboard detected.'
+            tip = 'No compatible RGB keyboard detected.'
         if hasattr(self, '_device_tip'):
             self._device_tip.text = tip
 
     # =========================================================================== state shown in several places
     def engine_state(self):
         app = self.app
-        assets = app._engine_assets() if hasattr(app, '_engine_assets') else {}
-        found = bool(assets.get('exe_path') and assets.get('dll_path'))
         sel = app.selected_device() if hasattr(app, 'selected_device') else None
         if sel is not None and not sel.get('connected', True):
             return 'error', sel.get('status', 'Disconnected'), f"{sel['name']} · {sel.get('status', 'Disconnected')}"
         if sel is None and hasattr(app, 'device_manager') and not app.device_manager.devices:
-            return 'error', 'No device', 'No compatible CLEVO/GIGABYTE RGB device detected'
-        if found and app.is_admin():
-            return 'ok', 'Ready', f"Ready · administrator access · {assets.get('dll_source', 'CLEVO engine')}"
-        if found:
-            return 'warn', 'Needs admin', f"Engine ready ({assets.get('dll_source', 'Local')}) · run as administrator for hardware writes"
-        return 'error', 'Engine missing', 'Engine or InsydeDCHU.dll was not found beside the app or in OEM DriverStore'
+            return 'error', 'No device', 'No compatible RGB keyboard detected'
+
+        transport = (sel.get('transport') if sel else None) or 'Windows ACPI-WMI (WMBB)'
+        compat = (sel.get('compatibility_status') if sel else None) or 'Protocol-supported'
+        requires_admin = True
+        for m in getattr(getattr(app, 'device_manager', None), 'matches', []):
+            if sel and m.device_id == sel.get('id'):
+                requires_admin = bool(m.requires_admin)
+                break
+        if app.is_admin() or not requires_admin:
+            return 'ok', 'Ready', f"Ready · Universal RGB Engine · {transport} [{compat}]"
+        return 'warn', 'Needs admin', f"Universal RGB Engine ready ({transport}) · run as administrator for hardware writes"
 
     def refresh_connection(self):
         level, short, long_text = self.engine_state()

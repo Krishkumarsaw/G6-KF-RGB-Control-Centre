@@ -1,0 +1,93 @@
+{
+  "timestamp": "2026-12-02 13:08:17",
+  "is_admin": true,
+  "steps": [
+    {
+      "step": "initialize_device",
+      "ok": true,
+      "device_id": "clevo_internal_kb"
+    },
+    {
+      "step": "static_Red",
+      "ok": true,
+      "hex": "#FF0000"
+    },
+    {
+      "step": "static_Green",
+      "ok": true,
+      "hex": "#00FF00"
+    },
+    {
+      "step": "static_Blue",
+      "ok": true,
+      "hex": "#0000FF"
+    },
+    {
+      "step": "static_Orange",
+      "ok": true,
+      "hex": "#FF6600"
+    },
+    {
+      "step": "brightness_25",
+      "ok": true
+    },
+    {
+      "step": "brightness_60",
+      "ok": true
+    },
+    {
+      "step": "brightness_100",
+      "ok": true
+    },
+    {
+      "step": "power_off_on_recovery",
+      "ok": true
+    },
+    {
+      "step": "sustained_animation_benchmark",
+      "ok": true
+    },
+    {
+      "step": "restore_#815CFF",
+      "ok": true
+    }
+  ],
+  "metrics": {
+    "animation_duration_s": 6.0,
+    "cpu_time_s": 0.234,
+    "cpu_percent_avg": 3.91,
+    "memory_start_mb": 0.0,
+    "memory_end_mb": 0.0,
+    "commands_sent": 40,
+    "commands_failed": 0,
+    "coalesced_frames": 1,
+    "bios_features_1": "0x04690025",
+    "keyboard_type": "1-Zone RGB"
+  },
+  "exe_test": {
+    "tested_path": "C:\\Users\\sawas\\Downloads\\G6 KF RGB Control Centre - Independent Engine\\dist\\G6 KF RGB Control Centre.exe",
+    "size_bytes": 21831039,
+    "isolated_cwd": "C:\\Users\\sawas\\AppData\\Local\\Temp\\g6kf_standalone_verify_qsu8xt7j",
+    "stayed_alive_3_5s": true,
+    "early_exit_code": null,
+    "elapsed_s": 3.61,
+    "companion_proprietary_files_present": false
+  },
+  "success": true,
+  "error": "",
+  "detection": {
+    "devices": [
+      {
+        "id": "clevo_internal_kb",
+        "name": "GIGABYTE G6 KF Keyboard",
+        "short_name": "G6 KF Keyboard",
+        "transport": "Windows ACPI-WMI (WMBB)",
+        "zones": "Single-Zone RGB",
+        "connected": true,
+        "controllable": true,
+        "status": "Connected",
+        "instance_id": "*PNP0303",
+        "engine_target": "keyboard",
+        "driver_id": "clevo_acpi_wmi",
+        "compatibility_status": "Protocol-supported",
+        "capabilities": 

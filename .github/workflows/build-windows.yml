@@ -1,46 +1,98 @@
-name: Build Windows EXE
+name: Build Windows Installers & Release
+
 on:
   push:
+    tags:
+      - 'v*'
+  pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Version override (without leading v), defaults to tag or 3.0.0'
+        required: false
+        default: '3.0.0'
+
 permissions:
   contents: write
+
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - name: Build single-file EXE
-        run: build/build_onefile.bat
-      - uses: actions/upload-artifact@v4
-        with:
-          name: G6 KF RGB Control Centre EXE
-          path: dist/G6 KF RGB Control Centre.exe
-          retention-days: 30
-      - name: Publish EXE to repository root
+          python-version: '3.14'
+
+      - name: Install Python build dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup -y --no-progress
+
+      - name: Run automated engine & installer unit tests
+        run: python -m unittest discover -s engine/tests -v
+
+      - name: Determine release version
+        id: ver
         shell: pwsh
         run: |
-          Copy-Item "dist/G6 KF RGB Control Centre.exe" "G6 KF RGB Control Centre.exe" -Force
-          Remove-Item "G6KF_RGB_Control_Centre.exe" -ErrorAction SilentlyContinue
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if (-not (git diff --cached --quiet)) {
-            git commit -m "Publish latest Windows EXE [skip ci]"
-            git push
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $v = $env:GITHUB_REF.Substring('refs/tags/v'.Length)
+          } elseif ('${{ github.event.inputs.release_version }}' -ne '') {
+            $v = '${{ github.event.inputs.release_version }}'
+          } else {
+            $v = '3.0.0'
           }
-      - name: Publish GitHub Release
+          "app_version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build application, offline installer, online bootstrapper & portable zip
+        shell: cmd
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.app_version }}
+        run: build\build_installers.bat
+
+      - name: Verify SHA256SUMS.txt integrity
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.app_version }}
+        run: |
+          $rel = "release/v$env:APP_VERSION"
+          Get-Content "$rel/SHA256SUMS.txt" | ForEach-Object {
+            if ($_ -match '^([0-9a-f]{64})\s+(.+)$') {
+              $expected = $matches[1]
+              $file = $matches[2].Trim()
+              $actual = (Get-FileHash "$rel/$file" -Algorithm SHA256).Hash.ToLower()
+              if ($actual -ne $expected) { throw "Checksum mismatch for $file" }
+              Write-Host "VERIFIED $file : $actual"
+            }
+          }
+
+      - name: Upload workflow build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: g6kf-rgb-installers-v${{ steps.ver.outputs.app_version }}
+          path: release/v${{ steps.ver.outputs.app_version }}/*
+          retention-days: 30
+
+      - name: Publish GitHub Release (tagged builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: G6 KF RGB Control Centre v1.0.0
-          body: |
-            Single-file Windows executable for G6 KF RGB Control Centre.
-
-            Download the EXE directly and run it.
-          files: dist/G6 KF RGB Control Centre.exe
-          overwrite_files: true
+          tag_name: ${{ github.ref_name }}
+          name: G6 KF RGB Control Centre ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
+          files: |
+            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Setup.exe
+            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Offline_Setup.exe
+            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Portable.zip
+            release/v${{ steps.ver.outputs.app_version }}/SHA256SUMS.txt
+            INSTALLATION_GUIDE.md
+            RELEASE_NOTES.md
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
