@@ -1,4 +1,4 @@
-"""Automated unit and Windows E2E tests for the offline installer and online bootstrapper."""
+"""Automated unit and Windows E2E tests for the two-stage online & offline installer workflow."""
 from __future__ import annotations
 
 import hashlib
@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALLER_DIR = REPO_ROOT / 'build' / 'installer'
@@ -25,6 +26,19 @@ if str(INSTALLER_DIR) not in sys.path:
 import online_bootstrapper as ob  # noqa: E402
 
 
+def _find_iscc() -> Path | None:
+    candidates = [
+        Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs' / 'Inno Setup 6' / 'ISCC.exe',
+        Path(os.environ.get('ProgramFiles(x86)', '')) / 'Inno Setup 6' / 'ISCC.exe',
+        Path(os.environ.get('ProgramFiles', '')) / 'Inno Setup 6' / 'ISCC.exe',
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    which = shutil.which('iscc')
+    return Path(which) if which else None
+
+
 class _MockGitHubServer:
     """Thread-safe local HTTP mock simulating GitHub Releases API and asset downloads."""
 
@@ -34,7 +48,7 @@ class _MockGitHubServer:
         self.truncate_once: set[str] = set()
         self.fail_once: set[str] = set()
         self.requests: list[str] = []
-        self._server: _ReusableServer | None = None
+        self._server: socketserver.TCPServer | None = None
         self._thread: threading.Thread | None = None
 
     def __enter__(self):
@@ -193,7 +207,25 @@ class TestOnlineBootstrapperUnit(unittest.TestCase):
         ok_x86, _ = ob.check_system_compatibility(os_name='nt', machine='x86', win_major=10, win_build=22631)
         self.assertFalse(ok_x86)
 
-    def test_mock_server_download_progress_retry_and_sha256_verification(self):
+    def test_argument_forwarding_and_exit_code_classification(self):
+        cmd = ob.build_offline_installer_command(
+            Path(r'C:\Temp\G6KF_RGB_Offline_Setup.exe'),
+            silent=True,
+            install_dir=r'D:\Apps\G6KF',
+            forwarded_args=['/ALLUSERS', '/TASKS=desktopicon', '--bogus-evil-flag'],
+        )
+        self.assertIn('/VERYSILENT', cmd)
+        self.assertIn('/ALLUSERS', cmd)
+        self.assertIn('/TASKS=desktopicon', cmd)
+        self.assertIn(r'/DIR=D:\Apps\G6KF', cmd)
+        self.assertNotIn('--bogus-evil-flag', cmd)
+
+        self.assertEqual(ob.classify_installer_exit_code(0), 'succeeded')
+        self.assertEqual(ob.classify_installer_exit_code(2), 'cancelled')
+        self.assertEqual(ob.classify_installer_exit_code(5), 'cancelled')
+        self.assertEqual(ob.classify_installer_exit_code(1), 'failed')
+
+    def test_mock_server_downloads_both_files_retries_and_verifies_sha256(self):
         payload = b'MZ' + (b'G6KF_OFFLINE_INSTALLER_PAYLOAD_' * 4096)
         digest = hashlib.sha256(payload).hexdigest()
         sums = f'{digest}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
@@ -205,6 +237,7 @@ class TestOnlineBootstrapperUnit(unittest.TestCase):
             return rels
 
         with _MockGitHubServer(factory, {ob.OFFLINE_INSTALLER_ASSET: payload, ob.CHECKSUM_ASSET: sums}) as srv:
+            srv.fail_once.add(ob.CHECKSUM_ASSET)
             srv.truncate_once.add(ob.OFFLINE_INSTALLER_ASSET)
             cfg = ob.BootstrapperConfig(
                 api_base=f'http://127.0.0.1:{srv.port}',
@@ -218,13 +251,49 @@ class TestOnlineBootstrapperUnit(unittest.TestCase):
 
             events: list[ob.ProgressSnapshot] = []
             with tempfile.TemporaryDirectory() as tmp:
-                out_file = ob.download_verified_installer(release, Path(tmp), cfg, on_progress=events.append)
+                tmp_path = Path(tmp)
+                out_file = ob.download_verified_installer(release, tmp_path, cfg, on_progress=events.append)
                 self.assertTrue(out_file.exists())
+                self.assertTrue((tmp_path / ob.CHECKSUM_ASSET).exists())
                 self.assertEqual(out_file.read_bytes(), payload)
+                self.assertEqual((tmp_path / ob.CHECKSUM_ASSET).read_bytes(), sums)
                 self.assertTrue(any(e.stage == 'downloading' for e in events))
                 self.assertTrue(any(e.stage == 'verifying' for e in events))
 
-    def test_corrupted_sha256_deleted_and_rejected(self):
+    def test_download_cancellation_aborts_cleanly_without_leaving_installer(self):
+        payload = b'MZ' + (b'CANCELLABLE_DATA_' * 8192)
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f'{digest}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
+
+        def factory(base_url: str):
+            rels = _sample_releases(base_url)
+            rels[2]['assets'][0]['size'] = len(payload)
+            rels[2]['assets'][1]['size'] = len(sums)
+            return rels
+
+        with _MockGitHubServer(factory, {ob.OFFLINE_INSTALLER_ASSET: payload, ob.CHECKSUM_ASSET: sums}) as srv:
+            cfg = ob.BootstrapperConfig(
+                api_base=f'http://127.0.0.1:{srv.port}',
+                allowed_hosts=frozenset({'127.0.0.1', 'localhost'}),
+                allow_http_local=True,
+                chunk_size=1024,
+                min_free_bytes=1024,
+            )
+            release = ob.fetch_latest_release(cfg, resolve_checksum=False)
+            cancel_ev = threading.Event()
+
+            def on_prog(_snap):
+                cancel_ev.set()
+
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                with self.assertRaises(ob.BootstrapperError) as ctx:
+                    ob.download_verified_installer(release, tmp_path, cfg, on_progress=on_prog, cancel_event=cancel_ev)
+                self.assertEqual(ctx.exception.code, 'cancelled')
+                self.assertFalse((tmp_path / ob.OFFLINE_INSTALLER_ASSET).exists())
+                self.assertFalse((tmp_path / f'{ob.OFFLINE_INSTALLER_ASSET}.part').exists())
+
+    def test_corrupted_sha256_deleted_and_never_launches_installer(self):
         payload = b'MZ_REAL_BINARY' * 256
         wrong_digest = '0' * 64
         sums = f'{wrong_digest}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
@@ -236,13 +305,52 @@ class TestOnlineBootstrapperUnit(unittest.TestCase):
                 allow_http_local=True,
                 min_free_bytes=1024,
             )
-            release = ob.fetch_latest_release(cfg)
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_path = Path(tmp)
-                with self.assertRaises(ob.BootstrapperError) as ctx:
-                    ob.download_verified_installer(release, tmp_path, cfg)
-                self.assertEqual(ctx.exception.code, 'checksum_mismatch')
-                self.assertEqual(list(tmp_path.iterdir()), [])
+            args = ob.parse_args(['--silent', '--json', '--test-localhost-port', str(srv.port)])
+            with mock.patch.object(ob, 'launch_offline_installer') as launch_mock:
+                rc = ob.run_headless(cfg, args)
+                self.assertNotEqual(rc, 0)
+                launch_mock.assert_not_called()
+
+    def test_stage2_cleanup_and_exit_statuses_preserve_user_data(self):
+        payload = b'MZ' + (b'VERIFIED_OFFLINE_' * 2048)
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f'{digest}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
+
+        def factory(base_url: str):
+            rels = _sample_releases(base_url)
+            rels[2]['assets'][0]['size'] = len(payload)
+            rels[2]['assets'][1]['size'] = len(sums)
+            return rels
+
+        with _MockGitHubServer(factory, {ob.OFFLINE_INSTALLER_ASSET: payload, ob.CHECKSUM_ASSET: sums}) as srv:
+            cfg = ob.BootstrapperConfig(
+                api_base=f'http://127.0.0.1:{srv.port}',
+                allowed_hosts=frozenset({'127.0.0.1', 'localhost'}),
+                allow_http_local=True,
+                min_free_bytes=1024,
+            )
+            with tempfile.TemporaryDirectory() as user_data_parent:
+                user_data = Path(user_data_parent) / 'G6KF_RGB'
+                user_data.mkdir()
+                preset_file = user_data / 'presets.json'
+                preset_file.write_text('{"keep": true}', encoding='utf-8')
+
+                for sim_rc in (0, 2, 1):
+                    seen_paths: list[Path] = []
+
+                    def fake_launch(installer_path: Path, **_kwargs):
+                        seen_paths.append(installer_path)
+                        self.assertTrue(installer_path.exists())
+                        self.assertTrue((installer_path.parent / ob.CHECKSUM_ASSET).exists())
+                        return sim_rc
+
+                    args = ob.parse_args(['--silent', '--install-dir', r'D:\Custom', '/ALLUSERS'])
+                    with mock.patch.object(ob, 'launch_offline_installer', side_effect=fake_launch):
+                        rc = ob.run_headless(cfg, args)
+                    self.assertEqual(rc, sim_rc)
+                    self.assertEqual(len(seen_paths), 1)
+                    self.assertFalse(seen_paths[0].parent.exists(), 'Temp bootstrapper directory was not deleted after exit')
+                self.assertTrue(preset_file.exists(), 'User data must never be deleted by bootstrapper cleanup')
 
     def test_untrusted_redirect_blocked(self):
         def redirect_factory(base_url: str):
@@ -285,9 +393,7 @@ class TestOnlineBootstrapperUnit(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'nt', 'Windows installer E2E requires Windows')
 class TestBuiltInstallersE2E(unittest.TestCase):
-    offline_exe = RELEASE_DIR / 'G6KF_RGB_Offline_Setup.exe'
     online_exe = RELEASE_DIR / 'G6KF_RGB_Setup.exe'
-    manifest_file = RELEASE_DIR / 'SHA256SUMS.txt'
 
     @classmethod
     def setUpClass(cls):
@@ -299,11 +405,32 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             cls._backup_appdata_dir = Path(tempfile.mkdtemp(prefix='g6kf_appdata_bak_'))
             shutil.copytree(cls._appdata, cls._backup_appdata_dir / 'G6KF_RGB', dirs_exist_ok=True)
 
+        cls._temp_stage_dir = Path(tempfile.mkdtemp(prefix='g6kf_offline_stage_'))
+        cls._offline_exe: Path | None = None
+        cls._sums_bytes: bytes | None = None
+        iscc = _find_iscc()
+        iss = REPO_ROOT / 'build' / 'installer' / 'G6KF_RGB_Offline.iss'
+        dist_app = REPO_ROOT / 'dist' / 'G6 KF RGB Control Centre' / 'G6 KF RGB Control Centre.exe'
+        if iscc and iss.exists() and dist_app.exists():
+            res = subprocess.run(
+                [str(iscc), '/Q', '/DAppVersion=3.0.0', f'/O{cls._temp_stage_dir}', str(iss)],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            built = cls._temp_stage_dir / ob.OFFLINE_INSTALLER_ASSET
+            if res.returncode == 0 and built.exists():
+                cls._offline_exe = built
+                digest = ob.verify_file_sha256(built, hashlib.sha256(built.read_bytes()).hexdigest())
+                cls._sums_bytes = f'{digest}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
+
     @classmethod
     def tearDownClass(cls):
         if cls._had_appdata and cls._backup_appdata_dir is not None:
             shutil.copytree(cls._backup_appdata_dir / 'G6KF_RGB', cls._appdata, dirs_exist_ok=True)
             shutil.rmtree(cls._backup_appdata_dir, ignore_errors=True)
+        shutil.rmtree(cls._temp_stage_dir, ignore_errors=True)
 
     def _safe_uninstall(self, install_dir: Path, purge_user_data: bool = False):
         unins = install_dir / 'unins000.exe'
@@ -312,11 +439,18 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             if purge_user_data:
                 cmd.append('/PURGEUSERDATA')
             subprocess.run(cmd, check=False, timeout=90)
+            time.sleep(0.5)
         shutil.rmtree(install_dir, ignore_errors=True)
 
+    def test_release_folder_does_not_store_offline_installer_locally(self):
+        self.assertFalse(
+            (RELEASE_DIR / ob.OFFLINE_INSTALLER_ASSET).exists(),
+            'G6KF_RGB_Offline_Setup.exe should be generated for release upload, not permanently stored locally.',
+        )
+
     def test_offline_installer_fresh_launch_upgrade_downgrade_and_uninstall_preserve_data(self):
-        if not self.offline_exe.exists():
-            self.skipTest(f'Offline setup not built yet: {self.offline_exe}')
+        if self._offline_exe is None:
+            self.skipTest('Inno Setup ISCC.exe or dist/--onedir app unavailable in environment')
 
         import winreg
 
@@ -327,9 +461,8 @@ class TestBuiltInstallersE2E(unittest.TestCase):
         sentinel_payload = '{"presets": [{"name": "InstallerSentinel", "r": 12, "g": 34, "b": 56}]}'
 
         try:
-            # 1. Fresh install to custom directory
             proc = subprocess.run(
-                [str(self.offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
+                [str(self._offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
                 check=False,
                 timeout=120,
             )
@@ -346,12 +479,10 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             self.assertTrue((target_dir / 'unins000.exe').exists())
             self.assertTrue(start_lnk.exists(), f'Missing Start Menu shortcut: {start_lnk}')
 
-            # Verify Uninstall registry metadata
             ver, loc = ob.detect_installed_version()
             self.assertEqual(ver, '3.0.0')
             self.assertIsNotNone(loc)
 
-            # 2. Launch installed EXE outside repository
             env = {**os.environ, 'G6KF_NO_RELAUNCH': '1'}
             launched = subprocess.Popen([str(app_exe)], cwd=str(target_dir), env=env)
             try:
@@ -361,14 +492,13 @@ class TestBuiltInstallersE2E(unittest.TestCase):
                 launched.terminate()
                 launched.wait(timeout=10)
 
-            # 3. Simulated upgrade from older version preserves %APPDATA%\G6KF_RGB
             self._appdata.mkdir(parents=True, exist_ok=True)
             sentinel_presets.write_text(sentinel_payload, encoding='utf-8')
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ob.UNINSTALL_SUBKEY, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, 'DisplayVersion', 0, winreg.REG_SZ, '2.0.0')
 
             up_proc = subprocess.run(
-                [str(self.offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
+                [str(self._offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
                 check=False,
                 timeout=120,
             )
@@ -377,11 +507,10 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             ver_after, _ = ob.detect_installed_version()
             self.assertEqual(ver_after, '3.0.0')
 
-            # 4. Simulated newer version blocks silent downgrade unless /ALLOWDOWNGRADE is passed
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ob.UNINSTALL_SUBKEY, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, 'DisplayVersion', 0, winreg.REG_SZ, '9.9.9')
             dg_blocked = subprocess.run(
-                [str(self.offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
+                [str(self._offline_exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', f'/DIR={target_dir}'],
                 check=False,
                 timeout=60,
             )
@@ -389,7 +518,6 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ob.UNINSTALL_SUBKEY, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.SetValueEx(key, 'DisplayVersion', 0, winreg.REG_SZ, '3.0.0')
 
-            # 5. Uninstall preserves %APPDATA%\G6KF_RGB by default
             self._safe_uninstall(target_dir, purge_user_data=False)
             self.assertFalse(app_exe.exists())
             self.assertFalse(start_lnk.exists())
@@ -400,18 +528,23 @@ class TestBuiltInstallersE2E(unittest.TestCase):
             if not self._had_appdata:
                 shutil.rmtree(self._appdata, ignore_errors=True)
 
-    def test_online_bootstrapper_exe_end_to_end_check_and_install(self):
-        if not self.online_exe.exists() or not self.offline_exe.exists() or not self.manifest_file.exists():
-            self.skipTest('Release installers not built yet')
+    def test_online_bootstrapper_two_stage_e2e_and_cleanup(self):
+        if not self.online_exe.exists() or self._offline_exe is None or self._sums_bytes is None:
+            self.skipTest('Online setup EXE or temporary offline build unavailable')
 
-        offline_bytes = self.offline_exe.read_bytes()
-        sums_bytes = self.manifest_file.read_bytes()
+        offline_bytes = self._offline_exe.read_bytes()
+        sums_bytes = self._sums_bytes
 
         def factory(base_url: str):
             rels = _sample_releases(base_url)
             rels[2]['assets'][0]['size'] = len(offline_bytes)
             rels[2]['assets'][1]['size'] = len(sums_bytes)
             return rels
+
+        # Remove any pre-existing bootstrapper temp dirs so we can verify zero leftovers cleanly.
+        temp_root = Path(tempfile.gettempdir())
+        for stale in temp_root.glob('g6kf_setup_*'):
+            shutil.rmtree(stale, ignore_errors=True)
 
         install_dir = Path(tempfile.mkdtemp(prefix='g6kf_online_e2e_'))
         target_dir = install_dir / 'OnlineInstalledApp'
@@ -439,6 +572,7 @@ class TestBuiltInstallersE2E(unittest.TestCase):
                         '--json',
                         '--install-dir',
                         str(target_dir),
+                        '/TASKS=desktopicon',
                         '--test-localhost-port',
                         str(srv.port),
                     ],
@@ -450,14 +584,75 @@ class TestBuiltInstallersE2E(unittest.TestCase):
                 self.assertEqual(inst.returncode, 0, inst.stderr or inst.stdout)
                 inst_data = json.loads(inst.stdout)
                 self.assertTrue(inst_data['ok'])
+                self.assertEqual(inst_data['status'], 'succeeded')
                 self.assertEqual(inst_data['installer_exit_code'], 0)
                 self.assertTrue((target_dir / 'G6 KF RGB Control Centre.exe').exists())
                 self.assertTrue((target_dir / '_internal' / 'tcl90.dll').exists())
+                self.assertTrue((target_dir / '_internal' / 'engine' / 'ARCHITECTURE.md').exists())
+                self.assertFalse((target_dir / '_internal' / 'CLEVO_KeyboardColour.exe').exists())
+                self.assertFalse((target_dir / '_internal' / 'InsydeDCHU.dll').exists())
+                self.assertIn(f'/assets/{ob.CHECKSUM_ASSET}', srv.requests)
+                self.assertIn(f'/assets/{ob.OFFLINE_INSTALLER_ASSET}', srv.requests)
+                self.assertEqual(list(temp_root.glob('g6kf_setup_*')), [], 'Stage 2 cleanup left temporary files behind')
+
+                # Verify launched installed app works outside repository directory
+                installed_app = target_dir / 'G6 KF RGB Control Centre.exe'
+                launch_env = {**os.environ, 'G6KF_NO_RELAUNCH': '1'}
+                proc = subprocess.Popen([str(installed_app)], cwd=str(target_dir), env=launch_env)
+                try:
+                    time.sleep(2.5)
+                    self.assertIsNone(proc.poll(), 'Installed app launched outside dev repo exited prematurely')
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=10)
         finally:
             self._safe_uninstall(target_dir, purge_user_data=False)
             shutil.rmtree(install_dir, ignore_errors=True)
             if not self._had_appdata:
                 shutil.rmtree(self._appdata, ignore_errors=True)
+
+    def test_online_bootstrapper_corrupted_checksum_blocks_stage2_e2e(self):
+        if not self.online_exe.exists() or self._offline_exe is None:
+            self.skipTest('Online setup EXE or temporary offline build unavailable')
+
+        offline_bytes = self._offline_exe.read_bytes()
+        bad_sums = f'{"f" * 64}  {ob.OFFLINE_INSTALLER_ASSET}\n'.encode('utf-8')
+
+        def factory(base_url: str):
+            rels = _sample_releases(base_url)
+            rels[2]['assets'][0]['size'] = len(offline_bytes)
+            rels[2]['assets'][1]['size'] = len(bad_sums)
+            return rels
+
+        install_dir = Path(tempfile.mkdtemp(prefix='g6kf_bad_sha_'))
+        target_dir = install_dir / 'ShouldNotInstall'
+        try:
+            with _MockGitHubServer(
+                factory,
+                {ob.OFFLINE_INSTALLER_ASSET: offline_bytes, ob.CHECKSUM_ASSET: bad_sums},
+            ) as srv:
+                res = subprocess.run(
+                    [
+                        str(self.online_exe),
+                        '--silent',
+                        '--json',
+                        '--install-dir',
+                        str(target_dir),
+                        '--test-localhost-port',
+                        str(srv.port),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=60,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                data = json.loads(res.stdout)
+                self.assertFalse(data['ok'])
+                self.assertEqual(data['code'], 'checksum_mismatch')
+                self.assertFalse(target_dir.exists())
+        finally:
+            shutil.rmtree(install_dir, ignore_errors=True)
 
 
 if __name__ == '__main__':

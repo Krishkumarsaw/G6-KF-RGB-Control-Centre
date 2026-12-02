@@ -35,12 +35,17 @@ def build_portable_zip(repo_root: Path, out_zip: Path) -> Path:
     return out_zip
 
 
-def write_sha256sums(release_dir: Path, filenames: list[str]) -> Path:
+def write_sha256sums(
+    release_dir: Path,
+    filenames: list[str],
+    extra_files: dict[str, Path] | None = None,
+) -> Path:
+    extra = extra_files or {}
     lines = []
     for name in filenames:
-        p = release_dir / name
-        if p.exists():
-            lines.append(f'{sha256_file(p)}  {name}')
+        candidate = extra.get(name) or (release_dir / name)
+        if candidate.exists():
+            lines.append(f'{sha256_file(candidate)}  {name}')
     out_path = release_dir / 'SHA256SUMS.txt'
     out_path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
     return out_path
@@ -50,6 +55,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='Assemble portable zip and SHA256SUMS.txt')
     parser.add_argument('--repo-root', default='.', help='Repository root path')
     parser.add_argument('--release-dir', required=True, help='Target release directory')
+    parser.add_argument('--offline-installer', default=None, help='Optional staged path to G6KF_RGB_Offline_Setup.exe')
     args = parser.parse_args()
 
     root = Path(args.repo_root).resolve()
@@ -57,6 +63,10 @@ def main() -> int:
     rel_dir.mkdir(parents=True, exist_ok=True)
 
     build_portable_zip(root, rel_dir / 'G6KF_RGB_Portable.zip')
+    extra: dict[str, Path] = {}
+    if args.offline_installer:
+        extra['G6KF_RGB_Offline_Setup.exe'] = Path(args.offline_installer).resolve()
+
     manifest = write_sha256sums(
         rel_dir,
         [
@@ -64,6 +74,7 @@ def main() -> int:
             'G6KF_RGB_Setup.exe',
             'G6KF_RGB_Portable.zip',
         ],
+        extra_files=extra,
     )
     print(f'Generated manifest: {manifest}')
     print(manifest.read_text(encoding='utf-8'), end='')

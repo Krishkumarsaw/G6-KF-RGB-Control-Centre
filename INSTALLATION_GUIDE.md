@@ -23,13 +23,13 @@ This guide covers installing, updating, verifying, and uninstalling **G6 KF RGB 
 
 ---
 
-## Option A — Primary Download: Online Installer (`G6KF_RGB_Setup.exe`)
+## Option A — Primary Download: Online Two-Stage Installer (`G6KF_RGB_Setup.exe`)
 
 1. Download **`G6KF_RGB_Setup.exe`** directly from:  
    `https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe`
 2. Double-click `G6KF_RGB_Setup.exe`.
-3. The bootstrapper checks Windows 64-bit compatibility, queries the latest stable non-prerelease version on GitHub, and compares it against any existing installed version.
-4. Click **Download & Install** (or **Upgrade**) to download `G6KF_RGB_Offline_Setup.exe`, verify its SHA-256 hash against `SHA256SUMS.txt`, and start the installer automatically.
+3. **Stage 1 (Download & Verify):** Setup automatically checks Windows 10/11 (64-bit) compatibility, finds the latest stable non-prerelease version on GitHub Releases, downloads `G6KF_RGB_Offline_Setup.exe` and `SHA256SUMS.txt` into a temporary folder while showing live progress, and verifies SHA-256 integrity.
+4. **Stage 2 (Install & Clean Up):** Once verified, Setup automatically launches `G6KF_RGB_Offline_Setup.exe`, forwards any supported installation flags, waits for completion, reports success/cancellation/failure, and removes temporary downloaded files without touching user settings.
 
 ### Headless / CLI Options for `G6KF_RGB_Setup.exe`
 

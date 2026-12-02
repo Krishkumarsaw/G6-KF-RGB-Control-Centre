@@ -92,11 +92,12 @@ Requires **Inno Setup 6** (`ISCC.exe`, install via `winget install --id JRSoftwa
 build\build_installers.bat
 ```
 
-Outputs in `release\v3.0.0\`:
-- `G6KF_RGB_Offline_Setup.exe` — Full offline Inno Setup 6 installer packaging `--onedir` app, DLLs, Tcl/Tk runtime, assets, engine docs, Start Menu/Desktop shortcuts, and uninstaller.
-- `G6KF_RGB_Setup.exe` — Lightweight online GitHub Releases bootstrapper with SHA-256 verification.
+Local outputs in `release\v3.0.0\`:
+- `G6KF_RGB_Setup.exe` — Primary online two-stage bootstrapper (downloads `G6KF_RGB_Offline_Setup.exe` and `SHA256SUMS.txt` into `%TEMP%` on demand, verifies SHA-256, runs installation, and cleans temporary files).
 - `G6KF_RGB_Portable.zip` — Portable standalone `--onefile` EXE + documentation archive.
 - `SHA256SUMS.txt` — Machine-readable SHA-256 manifest.
+
+*Note:* `G6KF_RGB_Offline_Setup.exe` is compiled cleanly during CI release builds (`build\build_installers.bat --include-offline`) and uploaded directly to GitHub Releases rather than stored permanently in the local `release\` folder.
 
 ---
 

@@ -1,14 +1,17 @@
 """G6 KF RGB Control Centre — Online Bootstrapper Installer (G6KF_RGB_Setup.exe).
 
-Fetches the latest verified stable release metadata from GitHub Releases over HTTPS,
-displays version & system compatibility details, downloads G6KF_RGB_Offline_Setup.exe
-and SHA256SUMS.txt with live progress, verifies SHA-256 integrity, and launches
-the offline installer cleanly.
+Two-stage online installer workflow:
+  Stage 1: Queries GitHub Releases API for the latest verified stable release,
+           downloads G6KF_RGB_Offline_Setup.exe and SHA256SUMS.txt into a temporary
+           directory while displaying progress and status, and verifies SHA-256.
+  Stage 2: Launches the verified offline installer automatically, forwards supported
+           installation arguments, waits for completion, reports success/cancel/failure,
+           and deletes temporary installer/checksum files without touching user data.
 """
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -42,6 +45,26 @@ TRUSTED_GITHUB_HOSTS = frozenset({
     'github-releases.githubusercontent.com',
 })
 
+SUPPORTED_INNO_EXACT_FLAGS = frozenset({
+    '/SILENT',
+    '/VERYSILENT',
+    '/SUPPRESSMSGBOXES',
+    '/NORESTART',
+    '/ALLUSERS',
+    '/CURRENTUSER',
+    '/CLOSEAPPLICATIONS',
+    '/NOCLOSEAPPLICATIONS',
+    '/ALLOWDOWNGRADE',
+    '/NOICONS',
+})
+SUPPORTED_INNO_PREFIXES = (
+    '/DIR=',
+    '/TASKS=',
+    '/LOG=',
+    '/GROUP=',
+)
+
+INNO_EXIT_CANCELLED = frozenset({2, 5})
 SHA256_LINE_RE = re.compile(r'^\s*([0-9a-fA-F]{64})\s+[\*\s]?\s*(.+?)\s*$')
 
 
@@ -315,7 +338,11 @@ def parse_sha256sums(manifest_text: str, target_filename: str = OFFLINE_INSTALLE
     )
 
 
-def fetch_latest_release(config: BootstrapperConfig, cancel_event: threading.Event | None = None) -> ReleaseInfo:
+def fetch_latest_release(
+    config: BootstrapperConfig,
+    cancel_event: threading.Event | None = None,
+    resolve_checksum: bool = True,
+) -> ReleaseInfo:
     base = config.api_base.rstrip('/')
     releases_url = f'{base}/repos/{config.owner}/{config.repo}/releases?per_page=15'
     with _open_url(releases_url, config, accept='application/vnd.github+json', cancel_event=cancel_event) as resp:
@@ -326,6 +353,9 @@ def fetch_latest_release(config: BootstrapperConfig, cancel_event: threading.Eve
         raise BootstrapperError('invalid_json', f'GitHub API returned invalid JSON: {exc}') from exc
 
     info = select_latest_stable_release(releases, config)
+    if not resolve_checksum:
+        return info
+
     with _open_url(info.checksum_asset.url, config, accept='text/plain', cancel_event=cancel_event) as resp:
         manifest_text = resp.read().decode('utf-8', errors='replace')
     expected = parse_sha256sums(manifest_text, info.installer_asset.name)
@@ -363,32 +393,25 @@ def verify_file_sha256(path: Path, expected_hex: str) -> str:
     return actual
 
 
-def download_verified_installer(
-    release: ReleaseInfo,
-    dest_dir: Path,
+def _download_asset_to_file(
+    asset: ReleaseAsset,
+    dest_path: Path,
     config: BootstrapperConfig,
+    stage: str = 'downloading',
+    accept: str = '*/*',
     on_progress=None,
     cancel_event: threading.Event | None = None,
 ) -> Path:
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    disk_usage = shutil.disk_usage(dest_dir)
-    needed = max(config.min_free_bytes, int(release.installer_asset.size * 2.5))
-    if disk_usage.free < needed:
-        raise BootstrapperError('low_disk_space', f'Insufficient temporary disk space ({disk_usage.free // (1024 * 1024)} MB free).')
-
-    final_path = dest_dir / release.installer_asset.name
-    part_path = dest_dir / f'{release.installer_asset.name}.part'
-
+    part_path = dest_path.with_name(f'{dest_path.name}.part')
     last_err: Exception | None = None
     for attempt in range(config.max_retries + 1):
         if cancel_event is not None and cancel_event.is_set():
             raise BootstrapperError('cancelled', 'Download cancelled by user.')
-        if part_path.exists():
-            part_path.unlink(missing_ok=True)
+        part_path.unlink(missing_ok=True)
         try:
-            with _open_url(release.installer_asset.url, config, cancel_event=cancel_event) as resp:
+            with _open_url(asset.url, config, accept=accept, cancel_event=cancel_event) as resp:
                 hdr_len = resp.headers.get('Content-Length')
-                total = int(hdr_len) if hdr_len and hdr_len.isdigit() else int(release.installer_asset.size or 0)
+                total = int(hdr_len) if hdr_len and hdr_len.isdigit() else int(asset.size or 0)
                 downloaded = 0
                 started = time.monotonic()
                 with part_path.open('wb') as out:
@@ -404,14 +427,17 @@ def download_verified_installer(
                         speed_mbps = (downloaded / (1024.0 * 1024.0)) / elapsed
                         pct = (downloaded * 100.0 / total) if total > 0 else 0.0
                         if on_progress is not None:
-                            on_progress(ProgressSnapshot(downloaded, total, min(100.0, pct), speed_mbps, 'downloading'))
+                            on_progress(ProgressSnapshot(downloaded, total, min(100.0, pct), speed_mbps, stage))
 
                 if total > 0 and downloaded != total:
                     raise BootstrapperError(
                         'incomplete_download',
                         f'Download was interrupted ({downloaded} of {total} bytes received).',
                     )
-            break
+            if dest_path.exists():
+                dest_path.unlink()
+            part_path.replace(dest_path)
+            return dest_path
         except BootstrapperError as exc:
             part_path.unlink(missing_ok=True)
             last_err = exc
@@ -424,49 +450,127 @@ def download_verified_installer(
             if attempt >= config.max_retries:
                 raise BootstrapperError('network_error', f'Download interrupted: {exc}') from exc
             time.sleep(0.5 * (attempt + 1))
-    else:
-        raise BootstrapperError('network_error', f'Download failed: {last_err}')
+    raise BootstrapperError('network_error', f'Download failed: {last_err}')
 
+
+def download_verified_installer(
+    release: ReleaseInfo,
+    dest_dir: Path,
+    config: BootstrapperConfig,
+    on_progress=None,
+    cancel_event: threading.Event | None = None,
+) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    disk_usage = shutil.disk_usage(dest_dir)
+    needed = max(config.min_free_bytes, int(release.installer_asset.size * 2.5))
+    if disk_usage.free < needed:
+        raise BootstrapperError('low_disk_space', f'Insufficient temporary disk space ({disk_usage.free // (1024 * 1024)} MB free).')
+
+    # Stage 1A: Download SHA256SUMS.txt into temporary directory and parse expected digest.
+    checksum_path = dest_dir / release.checksum_asset.name
+    _download_asset_to_file(
+        release.checksum_asset,
+        checksum_path,
+        config,
+        stage='manifest',
+        accept='text/plain',
+        on_progress=None,
+        cancel_event=cancel_event,
+    )
+    expected_sha256 = parse_sha256sums(
+        checksum_path.read_text(encoding='utf-8', errors='replace'),
+        release.installer_asset.name,
+    )
+
+    # Stage 1B: Download G6KF_RGB_Offline_Setup.exe with progress & retry.
+    final_path = dest_dir / release.installer_asset.name
+    _download_asset_to_file(
+        release.installer_asset,
+        final_path,
+        config,
+        stage='downloading',
+        on_progress=on_progress,
+        cancel_event=cancel_event,
+    )
+
+    # Stage 1C: Verify SHA-256 against downloaded SHA256SUMS.txt before Stage 2 launch.
     if on_progress is not None:
-        size_now = part_path.stat().st_size
+        size_now = final_path.stat().st_size
         on_progress(ProgressSnapshot(size_now, size_now, 100.0, 0.0, 'verifying'))
 
     try:
-        verify_file_sha256(part_path, release.expected_sha256)
+        verify_file_sha256(final_path, expected_sha256)
     except Exception:
-        part_path.unlink(missing_ok=True)
+        final_path.unlink(missing_ok=True)
         raise
 
-    if final_path.exists():
-        final_path.unlink()
-    part_path.replace(final_path)
     return final_path
+
+
+def filter_supported_installer_args(raw_args: list[str] | None) -> list[str]:
+    """Allowlist Inno Setup flags safely passed through Setup.exe to Offline Setup."""
+    forwarded: list[str] = []
+    for arg in raw_args or []:
+        text = str(arg).strip()
+        if not text:
+            continue
+        upper = text.upper()
+        if upper in SUPPORTED_INNO_EXACT_FLAGS or any(upper.startswith(p) for p in SUPPORTED_INNO_PREFIXES):
+            forwarded.append(text)
+    return forwarded
+
+
+def classify_installer_exit_code(returncode: int) -> str:
+    if returncode == 0:
+        return 'succeeded'
+    if returncode in INNO_EXIT_CANCELLED:
+        return 'cancelled'
+    return 'failed'
+
+
+def build_offline_installer_command(
+    installer_path: Path,
+    silent: bool = False,
+    install_dir: str | None = None,
+    forwarded_args: list[str] | None = None,
+) -> list[str]:
+    cmd = [str(installer_path)]
+    extra = filter_supported_installer_args(forwarded_args)
+    if silent:
+        for flag in ('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'):
+            if not any(a.upper() == flag for a in extra):
+                cmd.append(flag)
+    cmd.extend(extra)
+    if install_dir and not any(a.upper().startswith('/DIR=') for a in extra):
+        cmd.append(f'/DIR={install_dir}')
+    return cmd
 
 
 def launch_offline_installer(
     installer_path: Path,
     silent: bool = False,
     install_dir: str | None = None,
+    forwarded_args: list[str] | None = None,
 ) -> int:
-    cmd = [str(installer_path)]
-    if silent:
-        cmd.extend(['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'])
-    if install_dir:
-        cmd.append(f'/DIR={install_dir}')
+    cmd = build_offline_installer_command(
+        installer_path,
+        silent=silent,
+        install_dir=install_dir,
+        forwarded_args=forwarded_args,
+    )
     proc = subprocess.run(cmd, check=False)
     return int(proc.returncode)
 
 
 class BootstrapperApp:
-    """Lightweight themed GUI wizard for downloading, verifying, and launching the installer."""
+    """Two-stage GUI bootstrapper: automatically downloads & verifies, then launches installer."""
 
     def __init__(self, config: BootstrapperConfig, args: argparse.Namespace):
         import tkinter as tk
-        from tkinter import messagebox, ttk
+        from tkinter import ttk
 
         self.tk = tk
         self.ttk = ttk
-        self.messagebox = messagebox
         self.config = config
         self.args = args
         self.cancel_event = threading.Event()
@@ -509,7 +613,7 @@ class BootstrapperApp:
         hdr = tk.Frame(self.root, bg='#131823', padx=24, pady=18)
         hdr.pack(fill='x')
         tk.Label(hdr, text=APP_NAME, fg='#F4F6FA', bg='#131823', font=('Segoe UI', 15, 'bold')).pack(anchor='w')
-        tk.Label(hdr, text='Online Installer Bootstrapper  •  Verified GitHub Releases', fg='#9AA4B8', bg='#131823', font=('Segoe UI', 9)).pack(anchor='w', pady=(2, 0))
+        tk.Label(hdr, text='Online Setup Bootstrapper  •  Stage 1: Download & Verify  →  Stage 2: Install', fg='#9AA4B8', bg='#131823', font=('Segoe UI', 9)).pack(anchor='w', pady=(2, 0))
 
         body = tk.Frame(self.root, bg='#0D1017', padx=24, pady=18)
         body.pack(fill='both', expand=True)
@@ -532,18 +636,12 @@ class BootstrapperApp:
 
         ftr = tk.Frame(self.root, bg='#131823', padx=24, pady=12)
         ftr.pack(fill='x')
-        self.action_btn = tk.Button(
-            ftr, text='Download & Install', state='disabled', command=self._start_download,
-            bg='#7C5CFF', fg='#FFFFFF', activebackground='#6845F5', activeforeground='#FFFFFF',
-            relief='flat', padx=16, pady=6, font=('Segoe UI', 9, 'bold'), cursor='hand2',
-        )
-        self.action_btn.pack(side='right')
         self.cancel_btn = tk.Button(
             ftr, text='Cancel', command=self._on_close,
             bg='#222A3A', fg='#E2E8F0', activebackground='#2D374B', activeforeground='#FFFFFF',
             relief='flat', padx=14, pady=6, font=('Segoe UI', 9), cursor='hand2',
         )
-        self.cancel_btn.pack(side='right', padx=(0, 8))
+        self.cancel_btn.pack(side='right')
 
     def _set_info(self, text: str):
         self.info_box.configure(state='normal')
@@ -573,32 +671,23 @@ class BootstrapperApp:
         self.release = rel
         size_mb = rel.installer_asset.size / (1024.0 * 1024.0)
         installed_line = self.installed_version or 'Not installed (fresh install)'
-        action_label = 'Download & Install'
+        mode_note = 'Installing'
         if self.installed_version:
             cmp = compare_versions(self.installed_version, rel.version)
             if cmp < 0:
-                action_label = f'Upgrade to v{rel.version}'
+                mode_note = f'Upgrading from v{self.installed_version}'
             elif cmp == 0:
-                action_label = f'Reinstall v{rel.version}'
-            else:
-                action_label = f'Download v{rel.version}'
+                mode_note = f'Reinstalling v{rel.version}'
 
-        self.status_var.set(f'Ready to install {APP_NAME} v{rel.version}')
-        self.detail_var.set(f'System: {compat_msg}  •  Installed: {installed_line}')
+        self.status_var.set(f'Stage 1: Downloading {rel.installer_asset.name} ({rel.tag_name})...')
+        self.detail_var.set(f'System: {compat_msg}  •  Installed: {installed_line}  •  Action: {mode_note}')
         self._set_info(
             f'Release Tag : {rel.tag_name}\n'
             f'Package     : {rel.installer_asset.name} ({size_mb:.2f} MB)\n'
             f'SHA-256     : {rel.expected_sha256}\n'
             f'Source URL  : {rel.html_url}\n\n'
-            f'Click "{action_label}" to download, verify SHA-256 integrity, and start setup.'
+            f'Downloading installer and SHA256SUMS.txt into temporary storage...'
         )
-        self.action_btn.configure(text=action_label, state='normal')
-
-    def _start_download(self):
-        if self.release is None:
-            return
-        self.action_btn.configure(state='disabled')
-        self.status_var.set(f'Downloading {self.release.installer_asset.name}...')
         threading.Thread(target=self._worker_download, daemon=True).start()
 
     def _worker_download(self):
@@ -621,41 +710,55 @@ class BootstrapperApp:
     def _update_progress(self, snap: ProgressSnapshot):
         self.progress_var.set(snap.percent)
         if snap.stage == 'verifying':
-            self.status_var.set('Verifying SHA-256 signature...')
-            self.metrics_var.set('100.0%  •  Checking cryptographic SHA-256 hash')
+            self.status_var.set('Verifying SHA-256 checksum...')
+            self.metrics_var.set('100.0%  •  Verifying offline installer against SHA256SUMS.txt')
         else:
             dl_mb = snap.downloaded_bytes / (1024.0 * 1024.0)
             tot_mb = snap.total_bytes / (1024.0 * 1024.0) if snap.total_bytes > 0 else 0.0
             self.metrics_var.set(f'{snap.percent:5.1f}%  •  {dl_mb:.2f} / {tot_mb:.2f} MB  •  {snap.speed_mbps:.2f} MB/s')
 
     def _on_download_verified(self, installer_path: Path):
-        self.status_var.set('SHA-256 verified! Launching Windows Installer...')
-        self.metrics_var.set('Verification succeeded. Waiting for setup wizard to complete...')
+        self.status_var.set('Stage 2: SHA-256 verified! Running offline installer...')
+        self.metrics_var.set('Waiting for G6KF_RGB_Offline_Setup.exe to finish...')
+        self.cancel_btn.configure(state='disabled')
         if self.args.no_launch:
-            self.cancel_btn.configure(text='Close')
+            self._cleanup_temp()
+            self.cancel_btn.configure(text='Close', state='normal')
             return
         threading.Thread(target=self._worker_launch, args=(installer_path,), daemon=True).start()
 
     def _worker_launch(self, installer_path: Path):
-        rc = launch_offline_installer(installer_path, silent=False, install_dir=self.args.install_dir)
+        try:
+            rc = launch_offline_installer(
+                installer_path,
+                silent=False,
+                install_dir=self.args.install_dir,
+                forwarded_args=getattr(self.args, 'forwarded_args', None),
+            )
+        finally:
+            self._cleanup_temp()
         self.root.after(0, lambda code=rc: self._on_installer_finished(code))
 
     def _on_installer_finished(self, returncode: int):
         self._cleanup_temp()
-        if returncode == 0:
-            self.status_var.set('Installation completed successfully!')
-            self.metrics_var.set('Setup finished cleanly.')
+        outcome = classify_installer_exit_code(returncode)
+        if outcome == 'succeeded':
+            self.status_var.set('Installation succeeded!')
+            self.metrics_var.set('Temporary setup files cleaned up. User settings preserved.')
+        elif outcome == 'cancelled':
+            self.status_var.set('Installation was cancelled')
+            self.metrics_var.set('Temporary setup files cleaned up. No changes completed.')
         else:
-            self.status_var.set(f'Installer exited with code {returncode}')
-            self.metrics_var.set('Setup did not finish normally.')
-        self.cancel_btn.configure(text='Finish')
+            self.status_var.set(f'Installation failed (exit code {returncode})')
+            self.metrics_var.set('Temporary setup files cleaned up. Check Windows setup log for details.')
+        self.cancel_btn.configure(text='Finish', state='normal')
 
     def _on_error(self, message: str):
+        self._cleanup_temp()
         self.status_var.set('Setup could not continue')
         self.detail_var.set(message)
-        self.metrics_var.set('')
-        self.action_btn.configure(state='disabled')
-        self.cancel_btn.configure(text='Close')
+        self.metrics_var.set('Temporary download files cleaned up.')
+        self.cancel_btn.configure(text='Close', state='normal')
 
     def _cleanup_temp(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
@@ -673,7 +776,7 @@ def run_headless(config: BootstrapperConfig, args: argparse.Namespace) -> int:
     ok, compat_msg = check_system_compatibility()
     if not ok:
         if args.json:
-            print(json.dumps({'ok': False, 'error': compat_msg}))
+            print(json.dumps({'ok': False, 'status': 'failed', 'error': compat_msg}))
         else:
             print(f'ERROR: {compat_msg}', file=sys.stderr)
         return 2
@@ -698,26 +801,32 @@ def run_headless(config: BootstrapperConfig, args: argparse.Namespace) -> int:
         installer_path = download_verified_installer(release, temp_dir, config)
         if args.no_launch:
             if args.json:
-                print(json.dumps({'ok': True, 'tag': release.tag_name, 'verified_file': str(installer_path)}))
+                print(json.dumps({'ok': True, 'status': 'verified', 'tag': release.tag_name, 'expected_sha256': release.expected_sha256}))
             else:
-                print(f'Downloaded and verified: {installer_path}')
+                print(f'Downloaded and verified: {installer_path.name}')
             return 0
 
-        rc = launch_offline_installer(installer_path, silent=True, install_dir=args.install_dir)
+        rc = launch_offline_installer(
+            installer_path,
+            silent=bool(args.silent),
+            install_dir=args.install_dir,
+            forwarded_args=getattr(args, 'forwarded_args', None),
+        )
+        outcome = classify_installer_exit_code(rc)
         if args.json:
-            print(json.dumps({'ok': rc == 0, 'tag': release.tag_name, 'installer_exit_code': rc}))
+            print(json.dumps({'ok': rc == 0, 'status': outcome, 'tag': release.tag_name, 'installer_exit_code': rc}))
+        else:
+            print(f'Installation {outcome} (exit code {rc}).')
         return rc
     except BootstrapperError as exc:
+        status = 'cancelled' if exc.code == 'cancelled' else 'failed'
         if args.json:
-            print(json.dumps({'ok': False, 'code': exc.code, 'error': exc.message}))
+            print(json.dumps({'ok': False, 'status': status, 'code': exc.code, 'error': exc.message}))
         else:
             print(f'ERROR [{exc.code}]: {exc.message}', file=sys.stderr)
         return 1
     finally:
-        if args.no_launch:
-            pass
-        else:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def build_config_from_args(args: argparse.Namespace) -> BootstrapperConfig:
@@ -735,13 +844,15 @@ def build_config_from_args(args: argparse.Namespace) -> BootstrapperConfig:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=f'{APP_NAME} Online Setup Bootstrapper')
     parser.add_argument('--check-only', action='store_true', help='Query latest stable release without downloading')
-    parser.add_argument('--silent', action='store_true', help='Run bootstrapper without GUI and launch silent install')
-    parser.add_argument('--no-launch', action='store_true', help='Verify download only; do not run offline installer')
+    parser.add_argument('--silent', action='store_true', help='Run bootstrapper silently without GUI')
+    parser.add_argument('--no-launch', action='store_true', help='Download and verify only; clean temp without launching installer')
     parser.add_argument('--include-prerelease', action='store_true', help='Allow pre-release builds when selecting latest release')
     parser.add_argument('--install-dir', default=None, help='Optional custom target installation folder')
     parser.add_argument('--json', action='store_true', help='Emit machine-readable JSON output in CLI modes')
     parser.add_argument('--test-localhost-port', type=int, default=None, help=argparse.SUPPRESS)
-    return parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    args.forwarded_args = filter_supported_installer_args(unknown)
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

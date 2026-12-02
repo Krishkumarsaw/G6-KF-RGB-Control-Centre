@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 _ROOT = str(Path(__file__).resolve().parents[2])
 _SRC = str(Path(__file__).resolve().parents[2] / 'src')
@@ -160,16 +161,35 @@ class TestTkAppIntegration(unittest.TestCase):
             app.quit_app()
             self.assertFalse(mt.is_open())
 
-            # 6. Verify settings persisted and reload cleanly on second startup
+            # 6. Verify settings persisted and reload cleanly on second startup across any host
             with open(tray_mod.EFFECT_FILE, 'r', encoding='utf-8') as f:
                 saved_doc = json.load(f)
             self.assertEqual(saved_doc['preferences']['color'], '12AB9E')
 
-            app2 = tray_mod.App()
-            app2.withdraw()
-            app2.update()
-            self.assertEqual(app2.preferences.get('color'), '12AB9E')
-            app2.quit_app()
+            def _mock_detect(dm_self):
+                dm_self.devices = [{
+                    'id': 'clevo_internal_kb',
+                    'name': 'GIGABYTE G6 KF Keyboard (Mock)',
+                    'short_name': 'G6 KF Mock',
+                    'transport': 'Windows ACPI-WMI (WMBB)',
+                    'zones': 'Single-Zone RGB',
+                    'connected': True,
+                    'controllable': True,
+                    'status': 'Connected',
+                    'instance_id': '*PNP0303',
+                    'engine_target': 'keyboard',
+                    'driver_id': 'clevo_acpi_wmi',
+                    'compatibility_status': 'Verified',
+                }]
+                dm_self.selected_device_id = 'clevo_internal_kb'
+                return dm_self.devices
+
+            with mock.patch.object(tray_mod.DeviceManager, 'detect_devices', _mock_detect):
+                app2 = tray_mod.App()
+                app2.withdraw()
+                app2.update()
+                self.assertEqual(app2.preferences.get('color'), '12AB9E')
+                app2.quit_app()
         finally:
             tray_mod.EFFECT_FILE = orig_eff
             tray_mod.PRESET_FILE = orig_pre
