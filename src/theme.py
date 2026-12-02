@@ -31,33 +31,38 @@ SPACE = {'xs': 4, 'sm': 8, 'md': 12, 'lg': 16, 'xl': 24, 'xxl': 32}
 RADIUS = {'sm': 6, 'md': 9, 'lg': 12}
 
 DARK = {
-    'BG': '#080C14',          # deep obsidian-navy app canvas
-    'SIDEBAR': '#05080E',     # darker command rail
-    'CARD': '#141D30',        # raised command panel (always above peak wave glow)
-    'CARD_HI': '#1B2740',     # hovered / elevated surface
-    'CARD_SUB': '#0E1524',    # recessed sub-panel inside cards
-    'FIELD': '#1A253B',       # inputs, secondary buttons
-    'BORDER': '#2A3958',      # hairline structural border
-    'BORDER_HI': '#3F5584',   # interactive / hovered border
-    'TEXT': '#EEF3FC',        # crisp cool white
-    'TEXT2': '#A2B1CE',       # secondary text
-    'TEXT3': '#7687A8',       # hints / captions / muted
+    'BG': '#080C14',          # deep base behind the luminous blue/purple wave wallpaper
+    'SIDEBAR': '#060910',     # darker left rail edge (transparent to shared wave wallpaper)
+    'CARD': '#101114',        # solid opaque matte-black content card surface
+    'CARD_HI': '#1C2029',     # matte-black hover / elevated card surface
+    'CARD_SUB': '#0C0E12',    # deeper matte-black inset sub-panel / effect row / device card
+    'FIELD': '#171A23',       # inputs and secondary controls inside matte-black cards
+    'BORDER': '#31394A',      # subtle crisp 1px structural border around matte-black cards
+    'BORDER_HI': '#4D5F82',   # interactive / hovered / popup 1px border
+    'DISABLED_BG': '#13161E',     # muted disabled control fill
+    'DISABLED_BORDER': '#272D3B', # subtle disabled 1px border
+    'DISABLED_FG': '#647491',     # legible muted disabled text and glyphs
+    'SCROLL': '#526282',      # visible slim scrollbar thumb
+    'SCROLL_HI': '#7289B6',   # active / dragged scrollbar thumb
+    'TEXT': '#F1F5FD',        # crisp cool white
+    'TEXT2': '#B2C1DC',       # secondary text
+    'TEXT3': '#8899BA',       # hints / captions / muted labels
     'ACCENT': '#6092FF',      # restrained electric blue primary accent
     'ACCENT_HI': '#7CA6FF',
     'ACCENT_LOW': '#4576E6',
     'ACCENT_SOFT': '#162749', # tinted surface behind electric-blue text
     'ACCENT_TEXT': '#070B12', # high-contrast ink placed on solid electric blue
-    'VIOLET': '#9686FF',      # subtle violet secondary accent
-    'VIOLET_SOFT': '#221F46',
+    'VIOLET': '#9B8CFF',      # subtle violet secondary accent
+    'VIOLET_SOFT': '#23204A',
     'OK': '#46CF92',
     'WARN': '#E6B655',
     'ERROR': '#F0717E',
     'OK_SOFT': '#153228',
     'WARN_SOFT': '#342B1A',
     'ERROR_SOFT': '#361E24',
-    'TRACK': '#293754',       # slider / switch track
-    'STAGE': '#151E32',       # keyboard preview stage (gradient base)
-    'STAGE_HI': '#202C47',
+    'TRACK': '#344468',       # slider / switch track
+    'STAGE': '#101114',       # matte-black keyboard stage card
+    'STAGE_HI': '#181B24',
     'SCRIM': '#04060B',
 }
 
@@ -65,14 +70,19 @@ LIGHT = {
     'BG': '#F5F6F9',
     'SIDEBAR': '#ECEEF3',
     'CARD': '#FFFFFF',
-    'CARD_HI': '#F3F5FA',
-    'CARD_SUB': '#F7F8FC',
-    'FIELD': '#EEF0F6',
-    'BORDER': '#D7DCE7',
-    'BORDER_HI': '#BAC2D4',
+    'CARD_HI': '#EFF2F8',
+    'CARD_SUB': '#F2F4F9',
+    'FIELD': '#EAEFF7',
+    'BORDER': '#C9D2E1',
+    'BORDER_HI': '#99A8C4',
+    'DISABLED_BG': '#ECEFF5',
+    'DISABLED_BORDER': '#D5DCE8',
+    'DISABLED_FG': '#7C859B',
+    'SCROLL': '#95A5C2',
+    'SCROLL_HI': '#6D7E9E',
     'TEXT': '#151822',
-    'TEXT2': '#505668',
-    'TEXT3': '#777E91',
+    'TEXT2': '#454C5E',
+    'TEXT3': '#60687C',
     'ACCENT': '#2F68FF',
     'ACCENT_HI': '#487BFF',
     'ACCENT_LOW': '#2353D6',
@@ -86,7 +96,7 @@ LIGHT = {
     'OK_SOFT': '#E2F3EB',
     'WARN_SOFT': '#F8EEDB',
     'ERROR_SOFT': '#F9E4E7',
-    'TRACK': '#CFD4E0',
+    'TRACK': '#C4CCDC',
     'STAGE': '#C9CDD8',
     'STAGE_HI': '#DADDE6',
     'SCRIM': '#2A2C33',

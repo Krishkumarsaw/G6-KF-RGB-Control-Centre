@@ -13,6 +13,7 @@ dist/
 build_out/
 release/
 *.spec
+src/build/
 build/G6KF RGB Control Center/
 build/G6KF_RGB_Control_Center/
 *.manifest

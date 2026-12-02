@@ -1,416 +1,1232 @@
-"""Pure single-zone effect definitions and RGB algorithms.
-No UI, device, plugin or third-party framework code is included.
-"""
+"""Consolidated single-zone effect registry, category taxonomy, parameters, and smooth RGB algorithms."""
 
 import colorsys
 import math
 import random
 import re
-ENGINE_DEFAULTS = {'flash_limit_hz': 2}
-HEX_RE = re.compile('^#?[0-9A-Fa-f]{6}$')
 
-def _param(key, label, default, minimum=None, maximum=None, kind='number', step=1):
+from cycle_color import DEFAULT_USER_PALETTE, RANDOM_MODES, TRANSITION_MODES, normalize_hex, parse_palette_list
+
+ENGINE_DEFAULTS = {'flash_limit_hz': 2}
+HEX_RE = re.compile(r'^#?[0-9A-Fa-f]{6}$')
+
+CATEGORY_ORDER = (
+    'Static',
+    'Breathing',
+    'Pulse',
+    'Wave',
+    'Rainbow',
+    'Gradient',
+    'Reactive',
+    'Animation',
+    'Single Colour',
+    'Atmosphere',
+    'Native CLEVO',
+)
+
+DIRECTIONS = (('forward', 'Forward'), ('reverse', 'Reverse'))
+BEAT_COUNTS = (('single', '1x Single click'), ('double', '2x Double click'))
+WAVE_SHAPES = (('harmonic', 'Harmonic tide'), ('surge', 'Surging crest'))
+RANDOM_MOODS = (
+    ('spectrum', 'Full spectrum'),
+    ('pastel', 'Pastel mist'),
+    ('warm', 'Warm ember'),
+    ('cool', 'Cool ocean'),
+    ('neon', 'Electric neon'),
+)
+
+
+def _param(key, label, default, minimum=None, maximum=None, kind='number', step=1, choices=None, group=None):
     item = {'id': key, 'label': label, 'kind': kind, 'default': default}
     if minimum is not None:
         item.update(min=minimum, max=maximum, step=step)
+    if choices is not None:
+        item['choices'] = list(choices)
+    if group is not None:
+        item['group'] = group
     return item
 
-def _effect(key, name, category, description, algorithm, params=(), execution='software'):
-    return {'id': key, 'name': name, 'category': category, 'description': description, 'algorithm': algorithm, 'execution': execution, 'parameters': list(params)}
+
+def _effect(key, name, category, description, algorithm, params=(), execution='software', auto_cycle_target=None, color_mode='multi'):
+    return {
+        'id': key,
+        'name': name,
+        'category': category,
+        'description': description,
+        'algorithm': algorithm,
+        'execution': execution,
+        'parameters': list(params),
+        'supports_random_cycle': bool(auto_cycle_target),
+        'auto_color_target': auto_cycle_target,
+        'color_mode': color_mode,
+    }
+
 
 SPEED = _param('speed', 'Animation speed', 100, 1, 1000)
 INTENSITY = _param('intensity', 'Intensity', 100, 0, 500)
 MIN_LEVEL = _param('minimum', 'Minimum level', 12, 0, 90)
-SINGLE_COLOR = _param('color_a', 'Colour', '#815CFF', kind='color')
-SINGLE_COLOUR_EFFECTS = [
-    _effect('sc_breathing', 'Single Colour Breathing', 'Single-Colour', 'Smooth single-colour breathing between minimum level and full brightness.', 'sc_breathing', [SPEED, SINGLE_COLOR, MIN_LEVEL]),
-    _effect('sc_pulse', 'Single Colour Pulse', 'Single-Colour', 'Crisp rhythmic pulse in one solid colour with smooth decay.', 'sc_pulse', [SPEED, SINGLE_COLOR, MIN_LEVEL]),
-    _effect('sc_fade', 'Single Colour Fade', 'Single-Colour', 'Calm single-colour fade with gentle holds at peak and rest.', 'sc_fade', [SPEED, SINGLE_COLOR, MIN_LEVEL]),
-    _effect('sc_wave', 'Single Colour Wave', 'Single-Colour', 'Flowing single-hue brightness wave across the keyboard.', 'sc_wave', [SPEED, SINGLE_COLOR, INTENSITY]),
-    _effect('sc_slow_glow', 'Single Colour Slow Glow', 'Single-Colour', 'Deep, slow ambient glow hovering softly in one solid colour.', 'sc_slow_glow', [SPEED, SINGLE_COLOR, MIN_LEVEL]),
-    _effect('sc_heartbeat', 'Single Colour Heartbeat', 'Single-Colour', 'Double-beat lub-dub brightness pulse in a single colour.', 'sc_heartbeat', [SPEED, SINGLE_COLOR, MIN_LEVEL]),
-    _effect('sc_shimmer', 'Single Colour Shimmer', 'Single-Colour', 'Gentle organic brightness shimmer keeping a single solid hue.', 'sc_shimmer', [SPEED, SINGLE_COLOR, INTENSITY]),
-]
-NATIVE = [_effect('breathe', 'Breathe', 'Native CLEVO', 'Verified native breathing mode.', 'native_breathe', [SPEED, _param('once', 'Play once', False, kind='bool')], 'native'), _effect('freshbreathe', 'Fresh Breathe', 'Native CLEVO', 'Verified cool-toned breathing mode.', 'native_breathe', [SPEED], 'native'), _effect('colourtransform', 'Colour Transform', 'Native CLEVO', 'Verified smooth colour transformation.', 'native_transform', [SPEED], 'native'), _effect('blink', 'Pulsating Blink', 'Native CLEVO', 'Verified pulsing blink.', 'native_pulse', [SPEED, _param('once', 'Play once', False, kind='bool')], 'native'), _effect('heartbeat', 'Heartbeat', 'Native CLEVO', 'Verified repeating double pulse.', 'native_heartbeat', [SPEED], 'native'), _effect('sakuratransform', 'Sakura Transform', 'Native CLEVO', 'Verified pink blossom transform.', 'native_transform', [SPEED], 'native'), _effect('pinkbreathe', 'Pink Breathe', 'Native CLEVO', 'Verified pink breathing mode.', 'native_breathe', [SPEED], 'native'), _effect('sunsetbreathe', 'Sunset Breathe', 'Native CLEVO', 'Verified warm breathing mode.', 'native_breathe', [SPEED], 'native'), _effect('sakurasunset', 'Sakura Sunset', 'Native CLEVO', 'Verified blossom-to-sunset transition.', 'native_transform', [SPEED], 'native')]
-SOFTWARE = [_effect('deep_breathing', 'Deep Breathing', 'Breathing', 'Slow, deep single-zone inhale and exhale.', 'deep_breathing', [SPEED, INTENSITY]), _effect('box_breathing', 'Box Breathing', 'Breathing', 'Equal rise, hold, fall, and rest stages.', 'box_breathing', [SPEED, MIN_LEVEL]), _effect('double_heartbeat', 'Double Heartbeat', 'Rhythm', 'Two distinct pulses followed by a longer rest.', 'double_heartbeat', [SPEED, INTENSITY]), _effect('soft_pulse', 'Soft Pulse', 'Breathing', 'Rounded sine pulse with adjustable depth.', 'soft_pulse', [SPEED, MIN_LEVEL]), _effect('sharp_pulse', 'Sharp Pulse', 'Pulse', 'Short bright pulse with a quick return.', 'sharp_pulse', [SPEED, INTENSITY]), _effect('rainbow_cycle', 'Rainbow Cycle', 'Spectrum', 'Continuous full-saturation hue rotation.', 'rainbow_cycle', [SPEED, _param('saturation', 'Saturation', 100, 0, 100)]), _effect('pastel_spectrum', 'Pastel Spectrum', 'Spectrum', 'Hue rotation with soft pastel saturation.', 'pastel_spectrum', [SPEED]), _effect('spectrum_drift', 'Spectrum Drift', 'Spectrum', 'Slow hue oscillation that reverses at each end.', 'spectrum_drift', [SPEED, _param('range', 'Hue range', 120, 15, 180)]), _effect('two_colour_fade', 'Two-Colour Fade', 'Transitions', 'Smooth circular blend between two chosen colours.', 'two_colour_fade', [SPEED, _param('color_a', 'Colour A', '#815CFF', kind='color'), _param('color_b', 'Colour B', '#35D7FF', kind='color')]), _effect('sunset_transition', 'Sunset Transition', 'Transitions', 'Cycles through warm dusk, ember, and dawn tones.', 'sunset_transition', [SPEED]), _effect('random_smooth', 'Random Smooth Fade', 'Random', 'Seeded, non-repeating smooth colour changes.', 'random_smooth', [SPEED, INTENSITY]), _effect('candlelight', 'Candlelight', 'Atmosphere', 'Low warm glow with gentle deterministic flicker.', 'candlelight', [SPEED, INTENSITY]), _effect('fire_flicker', 'Fire Flicker', 'Atmosphere', 'Amber and ember tones with sharper light variation.', 'fire_flicker', [SPEED, INTENSITY]), _effect('ocean_mood', 'Ocean Mood', 'Atmosphere', 'Blue-to-teal colour drift with slow breathing.', 'ocean_mood', [SPEED, INTENSITY]), _effect('aurora', 'Aurora', 'Atmosphere', 'Global green-to-cyan hue drift and soft brightness waves.', 'aurora', [SPEED, INTENSITY]), _effect('neon_city', 'Neon City', 'Atmosphere', 'Cycles a vivid magenta, blue, and cyan palette.', 'neon_city', [SPEED]), _effect('strobe', 'Safety-Limited Strobe', 'Pulse', 'Global on/off strobe capped by the engine safety limit.', 'strobe', [SPEED, _param('color_a', 'Flash colour', '#FFFFFF', kind='color')]), _effect('sos', 'SOS Signal', 'Rhythm', 'Repeats the standard short-short-short / long-long-long signal.', 'sos', [SPEED, _param('color_a', 'Signal colour', '#FF3030', kind='color')]), _effect('metronome', 'Metronome', 'Rhythm', 'One full-brightness beat per configured minute tempo.', 'metronome', [_param('bpm', 'Beats per minute', 90, 30, 240), _param('color_a', 'Beat colour', '#57A6FF', kind='color')]), _effect('random_pastel', 'Random Pastel', 'Random', 'Smoothly chooses seeded pastel colours without repeats.', 'random_pastel', [SPEED]), _effect('random_warm', 'Random Warm', 'Random', 'Smoothly chooses colours from a warm hue range.', 'random_warm', [SPEED]), _effect('random_cool', 'Random Cool', 'Random', 'Smoothly chooses colours from a cool hue range.', 'random_cool', [SPEED]), _effect('lava_glow', 'Lava Glow', 'Atmosphere', 'Dark red-to-orange glow with slow heat surges.', 'lava_glow', [SPEED, INTENSITY]), _effect('moonlight', 'Moonlight', 'Atmosphere', 'Cool silver-blue fade with a long rest period.', 'moonlight', [SPEED, MIN_LEVEL]), _effect('reverse_rainbow', 'Reverse Rainbow', 'Spectrum', 'Full-spectrum hue rotation in reverse order.', 'reverse_rainbow', [SPEED]), _effect('rgb_cycle', 'RGB Cycle', 'Spectrum', 'Smoothly blends red, green and blue in sequence.', 'rgb_cycle', [SPEED]), _effect('three_colour_fade', 'Three-Colour Fade', 'Transitions', 'Smoothly loops through three user-selected colours.', 'three_colour_fade', [SPEED, _param('color_a', 'Colour A', '#FF3030', kind='color'), _param('color_b', 'Colour B', '#30FF70', kind='color'), _param('color_c', 'Colour C', '#3070FF', kind='color')]), _effect('sunrise', 'Sunrise', 'Atmosphere', 'Moves through night blue, dawn rose, and warm daylight.', 'sunrise', [SPEED, INTENSITY]), _effect('deep_sea', 'Deep Sea', 'Atmosphere', 'Slow deep-blue movement with rare cyan highlights.', 'deep_sea', [SPEED, INTENSITY]), _effect('arctic_ice', 'Arctic Ice', 'Atmosphere', 'Cycles through glacial cyan and cold white.', 'arctic_ice', [SPEED]), _effect('forest_mood', 'Forest Mood', 'Atmosphere', 'Cycles through pine, leaf and moss green.', 'forest_mood', [SPEED, INTENSITY]), _effect('eclipse', 'Eclipse', 'Atmosphere', 'Slow darkening and brightening with an amber corona.', 'eclipse', [SPEED, INTENSITY]), _effect('irregular_heartbeat', 'Irregular Heartbeat', 'Rhythm', 'Uneven triple beat with changing rests.', 'irregular_heartbeat', [SPEED, INTENSITY]), _effect('triple_pulse', 'Triple Pulse', 'Pulse', 'Three short pulses followed by a long rest.', 'triple_pulse', [SPEED, INTENSITY]), _effect('random_neon', 'Random Neon', 'Random', 'Seeded smooth changes across vivid neon hues.', 'random_neon', [SPEED]), _effect('random_brightness', 'Random Brightness', 'Random', 'Keeps the chosen colour while changing its brightness.', 'random_brightness', [SPEED, MIN_LEVEL]), _effect('rhythmic_fade', 'Rhythmic Fade', 'Rhythm', 'A tempo-based smooth pulse with adjustable BPM.', 'rhythmic_fade', [_param('bpm', 'Beats per minute', 90, 30, 240), INTENSITY]), _effect('double_metronome', 'Double Metronome', 'Rhythm', 'Two short accents per beat with a quiet interval.', 'double_metronome', [_param('bpm', 'Beats per minute', 90, 30, 240), _param('color_a', 'Beat colour', '#57A6FF', kind='color')]), _effect('sunset_breathe', 'Sunset Breathing', 'Atmosphere', 'Breathes a warm sunset palette through a global brightness wave.', 'sunset_breathe', [SPEED, INTENSITY])]
-AUTO_COLOR_BASE_EFFECTS = frozenset({'box_breathing', 'deep_breathing', 'double_heartbeat', 'irregular_heartbeat', 'moonlight', 'random_brightness', 'rhythmic_fade', 'sharp_pulse', 'soft_pulse', 'triple_pulse'})
-AUTO_COLOR_INPUT_EFFECTS = frozenset({'double_metronome', 'metronome', 'sos', 'strobe'})
-AUTO_COLOR_HUE_STEPS = 12
-AUTO_COLOR_PARAMETER = _param('auto_color', 'Auto switch colour', False, kind='bool')
+COLOR_A = _param('color_a', 'Colour', '#815CFF', kind='color')
+COLOR_B = _param('color_b', 'Second colour', '#35D7FF', kind='color')
+COLOR_C = _param('color_c', 'Third colour', '#FF4D94', kind='color')
+BPM = _param('bpm', 'Beats per minute', 90, 30, 240)
+IDLE_TIMEOUT = _param('idle_seconds', 'Idle dim delay (s)', 4, 1, 30)
+DIRECTION = _param('direction', 'Direction', 'forward', kind='choice', choices=DIRECTIONS)
 
-for _item in SOFTWARE:
-    if _item['id'] in AUTO_COLOR_BASE_EFFECTS:
-        _item['auto_color_target'] = 'base'
-    elif _item['id'] in AUTO_COLOR_INPUT_EFFECTS:
-        _item['auto_color_target'] = 'color_a'
-    else:
-        continue
-    _item['parameters'].append(dict(AUTO_COLOR_PARAMETER))
+RANDOM_CYCLE_PARAMS = (
+    _param('random_after_cycle', 'Random Colour After Cycle', False, kind='bool', group='random_cycle'),
+    _param('random_color_mode', 'Colour selection mode', 'avoid_previous', kind='choice', choices=RANDOM_MODES, group='random_cycle'),
+    _param('random_palette', 'User colour palette', ', '.join(DEFAULT_USER_PALETTE[:6]), kind='palette', group='random_cycle'),
+    _param('random_transition', 'Cycle switch behaviour', 'smooth', kind='choice', choices=TRANSITION_MODES, group='random_cycle'),
+    _param('random_transition_ms', 'Transition duration (ms)', 450, 100, 2000, step=50, group='random_cycle'),
+    _param('random_min_intensity', 'Random vibrancy floor (%)', 80, 30, 100, step=5, group='random_cycle'),
+    _param('avoid_consecutive_repeat', 'Avoid consecutive duplicates', True, kind='bool', group='random_cycle'),
+)
+
+AUTO_COLOR_HUE_STEPS = 12
+
+
+# ------------------------------------------------------------------ A. Static (2)
+STATIC_EFFECTS = [
+    _effect(
+        'static_solid',
+        'Solid Static Colour',
+        'Static',
+        'Steady single-colour illumination at your chosen colour and brightness.',
+        'static_solid',
+        [_param('color_a', 'Static colour', '#815CFF', kind='color')],
+        color_mode='single',
+    ),
+    _effect(
+        'static_white_balance',
+        'Balanced White Light',
+        'Static',
+        'Tunable studio white light smoothly adjustable from warm desk halogen to cool glacier ice.',
+        'static_white_balance',
+        [_param('temperature', 'Colour temperature (Warm -> Cool)', 45, 0, 100)],
+        color_mode='single',
+    ),
+]
+
+# ------------------------------------------------------------------ B. Breathing (4)
+BREATHING_EFFECTS = [
+    _effect(
+        'sc_breathing',
+        'Single-Colour Breathing',
+        'Breathing',
+        'Smooth single-colour inhale and exhale with configurable depth curve and minimum glow.',
+        'sc_breathing',
+        [SPEED, COLOR_A, MIN_LEVEL, _param('smoothness', 'Breath depth curve (%)', 40, 0, 100)],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'box_breathing',
+        'Box & Hold Breathing',
+        'Breathing',
+        'Balanced inhale, peak hold, exhale, and rest stages with adjustable hold time.',
+        'box_breathing',
+        [SPEED, COLOR_A, MIN_LEVEL, _param('hold', 'Hold stage duration (%)', 25, 5, 40)],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'breath_dual',
+        'Dual-Tone Breathing',
+        'Breathing',
+        'Alternates cleanly between Colour A and Colour B across each completed breath.',
+        'breath_dual',
+        [SPEED, _param('color_a', 'Colour A', '#815CFF', kind='color'), COLOR_B, MIN_LEVEL],
+        color_mode='multi',
+    ),
+    _effect(
+        'breath_crimson',
+        'Ember Glow Breathing',
+        'Breathing',
+        'Smoldering burgundy darkening and flaring into warm molten amber.',
+        'breath_crimson',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+]
+
+# ------------------------------------------------------------------ C. Pulse (7)
+PULSE_EFFECTS = [
+    _effect(
+        'sc_pulse',
+        'Single-Colour Pulse',
+        'Pulse',
+        'Rhythmic single-colour pulse tunable from soft silky glow to sharp punchy flash.',
+        'sc_pulse',
+        [SPEED, COLOR_A, MIN_LEVEL, _param('sharpness', 'Pulse sharpness (%)', 55, 0, 100)],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'pulse_double',
+        'Double Pulse',
+        'Pulse',
+        'Twin smooth single-colour bursts followed by a calm recovery rest.',
+        'pulse_double',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'triple_pulse',
+        'Triple Pulse',
+        'Pulse',
+        'Three shaped luminous bursts per cycle followed by an extended pause.',
+        'triple_pulse',
+        [SPEED, COLOR_A, INTENSITY, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'sc_heartbeat',
+        'Single-Colour Heartbeat',
+        'Pulse',
+        'Organic double-beat lub-dub cardiac curve in one crisp colour.',
+        'sc_heartbeat',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'double_heartbeat',
+        'Dual-Colour Heartbeat',
+        'Pulse',
+        'Two-beat cardiac pulse contrasting primary and secondary accent colours.',
+        'double_heartbeat',
+        [SPEED, COLOR_A, COLOR_B, MIN_LEVEL],
+        color_mode='multi',
+    ),
+    _effect(
+        'rhythmic_fade',
+        'Rhythmic BPM Fade',
+        'Pulse',
+        'Tempo-locked smooth cosine pulse driven by exact beats per minute.',
+        'rhythmic_fade',
+        [BPM, COLOR_A, INTENSITY],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'metronome',
+        'Metronome Beat',
+        'Pulse',
+        'Precision musical beat flash with selectable single or subdivided double click.',
+        'metronome',
+        [BPM, _param('color_a', 'Beat colour', '#57A6FF', kind='color'), _param('beats', 'Beat pattern', 'single', kind='choice', choices=BEAT_COUNTS)],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+]
+
+# ------------------------------------------------------------------ D. Wave (4)
+WAVE_EFFECTS = [
+    _effect(
+        'sc_wave',
+        'Single-Colour Wave',
+        'Wave',
+        'Harmonic single-hue luminance wave with selectable harmonic tide or surging crest shape.',
+        'sc_wave',
+        [SPEED, COLOR_A, INTENSITY, _param('wave_shape', 'Wave profile', 'harmonic', kind='choice', choices=WAVE_SHAPES)],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'wave_gradient',
+        'Silk Gradient Wave',
+        'Wave',
+        'Interwoven brightness crest gliding between Colour A and Colour B.',
+        'wave_gradient',
+        [SPEED, _param('color_a', 'Crest colour A', '#815CFF', kind='color'), COLOR_B, INTENSITY, DIRECTION],
+        color_mode='multi',
+    ),
+    _effect(
+        'wave_cyber',
+        'Cyberpunk Swell',
+        'Wave',
+        'Electric magenta, violet and cyan wave with high-contrast shimmer.',
+        'wave_cyber',
+        [SPEED, INTENSITY, DIRECTION],
+        color_mode='multi',
+    ),
+    _effect(
+        'wave_reverse_pulse',
+        'Ember Horizon Wave',
+        'Wave',
+        'Warm gold, coral and plum horizon wave flowing smoothly across direction modes.',
+        'wave_reverse_pulse',
+        [SPEED, INTENSITY, _param('direction', 'Direction', 'reverse', kind='choice', choices=DIRECTIONS)],
+        color_mode='multi',
+    ),
+]
+
+# ------------------------------------------------------------------ E. Rainbow (5)
+RAINBOW_EFFECTS = [
+    _effect(
+        'rainbow_cycle',
+        'Rainbow Cycle',
+        'Rainbow',
+        'Continuous full-spectrum rotation with configurable saturation (vivid to pastel) and direction.',
+        'rainbow_cycle',
+        [SPEED, _param('saturation', 'Saturation', 100, 15, 100), DIRECTION],
+        color_mode='multi',
+    ),
+    _effect(
+        'rainbow_wave',
+        'Rainbow Swell Wave',
+        'Rainbow',
+        'Full rainbow hue rotation modulated by a gentle luminance swell.',
+        'rainbow_wave',
+        [SPEED, INTENSITY, DIRECTION],
+        color_mode='multi',
+    ),
+    _effect(
+        'rainbow_breathe',
+        'Spectrum Breathing',
+        'Rainbow',
+        'Breathes smoothly in and out while stepping cleanly to a fresh spectrum hue per breath.',
+        'rainbow_breathe',
+        [SPEED, MIN_LEVEL, _param('hue_step', 'Hue shift per breath (°)', 50, 15, 180)],
+        color_mode='multi',
+    ),
+    _effect(
+        'rainbow_pulse',
+        'Rainbow Pulse',
+        'Rainbow',
+        'Rhythmic spectrum pulses stepping vividly through rainbow hues.',
+        'rainbow_pulse',
+        [SPEED, MIN_LEVEL],
+        color_mode='multi',
+    ),
+    _effect(
+        'spectrum_drift',
+        'Spectrum Arc Drift',
+        'Rainbow',
+        'Reversing pendulum drift gliding back and forth across a configurable hue arc.',
+        'spectrum_drift',
+        [SPEED, _param('range', 'Hue range (°)', 120, 15, 180)],
+        color_mode='multi',
+    ),
+]
+
+# ------------------------------------------------------------------ F. Gradient (6)
+GRADIENT_EFFECTS = [
+    _effect(
+        'two_colour_fade',
+        'Two-Colour Fade',
+        'Gradient',
+        'Silky seamless blend rocking between Colour A and Colour B.',
+        'two_colour_fade',
+        [SPEED, _param('color_a', 'Colour A', '#815CFF', kind='color'), _param('color_b', 'Colour B', '#35D7FF', kind='color')],
+        color_mode='multi',
+    ),
+    _effect(
+        'three_colour_fade',
+        'Three-Colour Fade',
+        'Gradient',
+        'Three-stop custom studio gradient flowing in a seamless loop (classic RGB by default).',
+        'three_colour_fade',
+        [SPEED, _param('color_a', 'Colour A', '#FF3030', kind='color'), _param('color_b', 'Colour B', '#30FF70', kind='color'), _param('color_c', 'Colour C', '#3070FF', kind='color')],
+        color_mode='multi',
+    ),
+    _effect(
+        'sunset_transition',
+        'Sunset Gradient',
+        'Gradient',
+        'Warm golden dusk gliding through ember orange and plum with optional twilight dip.',
+        'sunset_transition',
+        [SPEED, _param('pulse_depth', 'Twilight breathing dip (%)', 15, 0, 75)],
+        color_mode='multi',
+    ),
+    _effect(
+        'grad_static_blend',
+        'Balanced Gradient Mix',
+        'Gradient',
+        'Holds a precision static colour blend between Colour A and Colour B.',
+        'grad_static_blend',
+        [_param('color_a', 'Colour A', '#815CFF', kind='color'), COLOR_B, _param('mix', 'Blend ratio (%)', 50, 0, 100)],
+        color_mode='multi',
+    ),
+    _effect(
+        'grad_prism_sweep',
+        'Prism Jewel Sweep',
+        'Gradient',
+        'Ruby, amber, emerald, sapphire and amethyst gem-tone smooth sweep.',
+        'grad_prism_sweep',
+        [SPEED],
+        color_mode='multi',
+    ),
+    _effect(
+        'random_smooth',
+        'Random Palette Morph',
+        'Gradient',
+        'Non-repeating organic morphs across selectable mood palettes (Spectrum, Pastel, Warm, Cool, Neon).',
+        'random_smooth',
+        [SPEED, INTENSITY, _param('mood', 'Palette mood', 'spectrum', kind='choice', choices=RANDOM_MOODS)],
+        color_mode='multi',
+    ),
+]
+
+# ------------------------------------------------------------------ G. Reactive (4)
+REACTIVE_EFFECTS = [
+    _effect(
+        'reactive_type_glow',
+        'Typing Reactive Glow',
+        'Reactive',
+        'Zone-wide reactive lighting: flares to bright Colour on keypresses and fades smoothly when idle.',
+        'reactive_type_glow',
+        [COLOR_A, MIN_LEVEL, IDLE_TIMEOUT],
+        color_mode='single',
+    ),
+    _effect(
+        'reactive_type_pulse',
+        'Keystroke Flash Decay',
+        'Reactive',
+        'Fires a clean luminous decay pulse across the keyboard when keystrokes are detected.',
+        'reactive_type_pulse',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        color_mode='single',
+    ),
+    _effect(
+        'reactive_cadence_heat',
+        'Typing Cadence Heat',
+        'Reactive',
+        'Shifts hue dynamically from cool indigo at rest to magenta and amber as typing speed climbs.',
+        'reactive_cadence_heat',
+        [INTENSITY, MIN_LEVEL],
+        color_mode='multi',
+    ),
+    _effect(
+        'reactive_activity_fade',
+        'Activity Presence Dimmer',
+        'Reactive',
+        'Maintains full backlight while typing or moving mouse; gently dims after idle timeout.',
+        'reactive_activity_fade',
+        [COLOR_A, IDLE_TIMEOUT, MIN_LEVEL],
+        color_mode='single',
+    ),
+]
+
+# ------------------------------------------------------------------ H. Animation (8)
+ANIMATION_EFFECTS = [
+    _effect(
+        'strobe',
+        'Safety-Limited Strobe',
+        'Animation',
+        'Crisp single-colour strobe hardware-capped at a safe 2 Hz rate.',
+        'strobe',
+        [SPEED, _param('color_a', 'Flash colour', '#FFFFFF', kind='color')],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'anim_double_flash',
+        'Double Strobe Beacon',
+        'Animation',
+        'Twin tight strobe bursts followed by calm minimum glow recovery.',
+        'anim_double_flash',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'anim_alternating',
+        'Alternating Colour Snap',
+        'Animation',
+        'Crisp alternating switch with fast micro-ramps between Colour A and Colour B.',
+        'anim_alternating',
+        [SPEED, _param('color_a', 'Colour A', '#FF2D55', kind='color'), COLOR_B],
+        color_mode='multi',
+    ),
+    _effect(
+        'anim_colour_chase',
+        'Tri-Colour Chase',
+        'Animation',
+        'Rhythmic three-step sequential accent pattern across A -> B -> C.',
+        'anim_colour_chase',
+        [SPEED, COLOR_A, COLOR_B, COLOR_C],
+        color_mode='multi',
+    ),
+    _effect(
+        'anim_rainbow_strobe',
+        'Rainbow Strobe',
+        'Animation',
+        'Safety-limited strobe stepping cleanly around the rainbow wheel.',
+        'anim_rainbow_strobe',
+        [SPEED],
+        color_mode='multi',
+    ),
+    _effect(
+        'anim_multi_flash',
+        'Multi-Colour Spark Flash',
+        'Animation',
+        'Energetic randomized vivid colour flashes with zero consecutive repeats.',
+        'anim_multi_flash',
+        [SPEED],
+        color_mode='multi',
+    ),
+    _effect(
+        'anim_random_pop',
+        'Randomized Cadence Flash',
+        'Animation',
+        'Single-colour glint bursts with irregular organic timing.',
+        'anim_random_pop',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'sos',
+        'SOS Signal',
+        'Animation',
+        'Standard Morse SOS optical beacon in your chosen signal colour.',
+        'sos',
+        [SPEED, _param('color_a', 'Signal colour', '#FF3030', kind='color')],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+]
+
+# ------------------------------------------------------------------ I. Single Colour (2)
+SINGLE_COLOUR_EFFECTS = [
+    _effect(
+        'sc_shimmer',
+        'Single-Colour Shimmer',
+        'Single Colour',
+        'Organic starlight brightness shimmer preserving your chosen hue above a minimum floor.',
+        'sc_shimmer',
+        [SPEED, COLOR_A, INTENSITY, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'sc_alternating_dim',
+        'Contrast Plateau Step',
+        'Single Colour',
+        'Steps rhythmically between full peak and subtle night glow in one colour.',
+        'sc_alternating_dim',
+        [SPEED, COLOR_A, MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+]
+
+# ------------------------------------------------------------------ J. Atmosphere (9)
+ATMOSPHERE_EFFECTS = [
+    _effect(
+        'candlelight',
+        'Candlelight & Fireplace',
+        'Atmosphere',
+        'Organic warm amber glow adjustable from tranquil bedside candle to crackling fireplace embers.',
+        'candlelight',
+        [SPEED, _param('intensity', 'Flame intensity', 120, 0, 500)],
+        color_mode='single',
+    ),
+    _effect(
+        'ocean_mood',
+        'Ocean Mood',
+        'Atmosphere',
+        'Calming azure-to-aquamarine harmonic swell with tunable tidal depth.',
+        'ocean_mood',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+    _effect(
+        'aurora',
+        'Polar Aurora',
+        'Atmosphere',
+        'Shimmering emerald, cyan, cobalt and violet solar wind ribbon.',
+        'aurora',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+    _effect(
+        'lava_glow',
+        'Molten Lava',
+        'Atmosphere',
+        'Smoldering obsidian crimson swelling seamlessly into molten gold.',
+        'lava_glow',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+    _effect(
+        'moonlight',
+        'Moonlight',
+        'Atmosphere',
+        'Serene cool glow with gentle lunar tides and optional tint colour.',
+        'moonlight',
+        [SPEED, _param('color_a', 'Tint colour', '#AFC6FF', kind='color'), MIN_LEVEL],
+        auto_cycle_target='color_a',
+        color_mode='single',
+    ),
+    _effect(
+        'sunrise',
+        'Daybreak Sunrise',
+        'Atmosphere',
+        'Slow nocturnal indigo rising into rose dawn and sunlit cream.',
+        'sunrise',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+    _effect(
+        'arctic_ice',
+        'Arctic Frost',
+        'Atmosphere',
+        'Glacial frost sapphire drifting cleanly into crisp ice white and back.',
+        'arctic_ice',
+        [SPEED],
+        color_mode='multi',
+    ),
+    _effect(
+        'forest_mood',
+        'Emerald Forest',
+        'Atmosphere',
+        'Dappled pine, fern and sunlit canopy greens in a continuous organic loop.',
+        'forest_mood',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+    _effect(
+        'eclipse',
+        'Solar Eclipse',
+        'Atmosphere',
+        'Darkening umbra crowned by a smooth warm amber corona flare.',
+        'eclipse',
+        [SPEED, INTENSITY],
+        color_mode='multi',
+    ),
+]
+
+# ------------------------------------------------------------------ K. Native CLEVO Firmware Modes (9)
+NATIVE_EFFECTS = [
+    _effect('breathe', 'Breathe', 'Native CLEVO', 'Hardware firmware breathing mode via CLEVO controller.', 'native_breathe', [SPEED, _param('once', 'Play once', False, kind='bool')], 'native', color_mode='single'),
+    _effect('freshbreathe', 'Fresh Breathe', 'Native CLEVO', 'Hardware cool-toned breathing mode via CLEVO controller.', 'native_breathe', [SPEED], 'native', color_mode='single'),
+    _effect('colourtransform', 'Colour Transform', 'Native CLEVO', 'Hardware smooth spectrum transformation mode.', 'native_transform', [SPEED], 'native', color_mode='multi'),
+    _effect('blink', 'Pulsating Blink', 'Native CLEVO', 'Hardware pulsating blink mode.', 'native_pulse', [SPEED, _param('once', 'Play once', False, kind='bool')], 'native', color_mode='single'),
+    _effect('heartbeat', 'Heartbeat', 'Native CLEVO', 'Hardware double-pulse heartbeat mode.', 'native_heartbeat', [SPEED], 'native', color_mode='single'),
+    _effect('sakuratransform', 'Sakura Transform', 'Native CLEVO', 'Hardware pink blossom colour transform.', 'native_transform', [SPEED], 'native', color_mode='multi'),
+    _effect('pinkbreathe', 'Pink Breathe', 'Native CLEVO', 'Hardware blossom pink breathing mode.', 'native_breathe', [SPEED], 'native', color_mode='single'),
+    _effect('sunsetbreathe', 'Sunset Breathe', 'Native CLEVO', 'Hardware warm amber breathing mode.', 'native_breathe', [SPEED], 'native', color_mode='single'),
+    _effect('sakurasunset', 'Sakura Sunset', 'Native CLEVO', 'Hardware blossom-to-sunset firmware sequence.', 'native_transform', [SPEED], 'native', color_mode='multi'),
+]
+
+# Mapping from consolidated legacy effect IDs -> (canonical_id, default_param_overrides)
+LEGACY_EFFECT_ALIASES = {
+    'static_warm_white': ('static_white_balance', {'temperature': 12}),
+    'static_cool_ice': ('static_white_balance', {'temperature': 85}),
+    'static_dimmed': ('static_solid', {}),
+    'deep_breathing': ('sc_breathing', {'smoothness': 80}),
+    'sc_fade': ('box_breathing', {'hold': 15}),
+    'breath_multi': ('rainbow_breathe', {'hue_step': 75}),
+    'breath_slow_ocean': ('ocean_mood', {}),
+    'soft_pulse': ('sc_pulse', {'sharpness': 10}),
+    'sharp_pulse': ('sc_pulse', {'sharpness': 90}),
+    'irregular_heartbeat': ('triple_pulse', {}),
+    'double_metronome': ('metronome', {'beats': 'double'}),
+    'wave_moving': ('sc_wave', {'wave_shape': 'surge'}),
+    'wave_colour_shift': ('rainbow_wave', {}),
+    'wave_ocean_swell': ('ocean_mood', {}),
+    'reverse_rainbow': ('rainbow_cycle', {'direction': 'reverse'}),
+    'pastel_spectrum': ('rainbow_cycle', {'saturation': 45}),
+    'rgb_cycle': ('three_colour_fade', {}),
+    'grad_aurora_drift': ('aurora', {}),
+    'grad_pastel_clouds': ('random_smooth', {'mood': 'pastel'}),
+    'random_pastel': ('random_smooth', {'mood': 'pastel'}),
+    'random_warm': ('random_smooth', {'mood': 'warm'}),
+    'random_cool': ('random_smooth', {'mood': 'cool'}),
+    'random_neon': ('random_smooth', {'mood': 'neon'}),
+    'anim_single_flash': ('sc_pulse', {'sharpness': 92}),
+    'neon_city': ('wave_cyber', {}),
+    'sc_slow_glow': ('sc_breathing', {'minimum': 25, 'smoothness': 25}),
+    'sc_fade_in_out': ('sc_breathing', {'minimum': 0, 'smoothness': 38}),
+    'random_brightness': ('sc_shimmer', {'intensity': 140}),
+    'fire_flicker': ('candlelight', {'intensity': 280}),
+    'deep_sea': ('ocean_mood', {'intensity': 240}),
+    'sunset_breathe': ('sunset_transition', {'pulse_depth': 55}),
+}
+
+EFFECTS = tuple(
+    STATIC_EFFECTS
+    + BREATHING_EFFECTS
+    + PULSE_EFFECTS
+    + WAVE_EFFECTS
+    + RAINBOW_EFFECTS
+    + GRADIENT_EFFECTS
+    + REACTIVE_EFFECTS
+    + ANIMATION_EFFECTS
+    + SINGLE_COLOUR_EFFECTS
+    + ATMOSPHERE_EFFECTS
+    + NATIVE_EFFECTS
+)
+
+for _item in EFFECTS:
+    if _item['supports_random_cycle']:
+        for _rp in RANDOM_CYCLE_PARAMS:
+            _item['parameters'].append(dict(_rp))
+    _item['_search_blob'] = (
+        f"{_item['name']} {_item['category']} {_item['description']} "
+        f"{'single colour single-colour' if _item.get('color_mode') == 'single' else 'multi colour multi-colour'} "
+        f"{'native hardware' if _item.get('execution') == 'native' else 'software'}"
+    ).lower()
+
+_EFFECT_BY_ID = {effect['id']: effect for effect in EFFECTS}
+
+
+def resolve_legacy_effect(effect_id, params=None):
+    """Map removed/consolidated legacy effect IDs to their canonical effect + parameter defaults on config load."""
+    if effect_id in _EFFECT_BY_ID:
+        return effect_id, dict(params or {})
+    alias = LEGACY_EFFECT_ALIASES.get(effect_id)
+    if alias:
+        target_id, extra = alias
+        merged = dict(extra)
+        if isinstance(params, dict):
+            merged.update(params)
+        return target_id, merged
+    return None, dict(params or {})
+
 
 def parse_hex(value):
-    if (not isinstance(value, str) or not HEX_RE.match(value.strip())):
+    if not isinstance(value, str) or not HEX_RE.match(value.strip()):
         raise ValueError('Colour must be a six-digit HEX value.')
     value = value.strip().lstrip('#')
-    return tuple((int(value[i:(i + 2)], 16) for i in (0, 2, 4)))
+    return tuple(int(value[i:(i + 2)], 16) for i in (0, 2, 4))
+
 
 def hsv_to_rgb(hsv):
-    return tuple((int(round((c * 255))) for c in colorsys.hsv_to_rgb(*hsv)))
+    return tuple(int(round(c * 255)) for c in colorsys.hsv_to_rgb(*hsv))
+
 
 def interpolate(a, b, amount, curve='smoothstep'):
     t = max(0.0, min(1.0, float(amount)))
     if curve == 'ease_in':
         t = t * t
     elif curve == 'ease_out':
-        t = (1 - ((1 - t) * (1 - t)))
-    elif curve == 'ease_in_out':
-        t = ((t * t) * (3 - (2 * t)))
-    elif curve == 'smoothstep':
-        t = ((t * t) * (3 - (2 * t)))
+        t = 1 - ((1 - t) * (1 - t))
+    elif curve in ('ease_in_out', 'smoothstep'):
+        t = (t * t) * (3 - (2 * t))
     elif curve == 'sine':
-        t = ((1 - math.cos((math.pi * t))) / 2)
+        t = (1 - math.cos(math.pi * t)) / 2
     elif curve == 'exponential':
         t = 0 if t <= 0 else (2 ** ((10 * t) - 10))
-    return tuple(((x + ((y - x) * t)) for x, y in zip(a, b)))
+    return tuple(x + ((y - x) * t) for x, y in zip(a, b))
+
 
 def ui_speed_to_engine(value):
     """Map UI speed 1–1000 to engine 1–250, anchoring UI 100 at legacy 350."""
     value = max(1, min(1000, int(round(float(value)))))
     legacy_speed = (1 + (((value - 1) * 349) / 99)) if value <= 100 else (350 + (((value - 100) * 650) / 900))
-    return max(1, min(250, int(round((1 + (((legacy_speed - 1) * 249) / 999))))))
+    return max(1, min(250, int(round(1 + (((legacy_speed - 1) * 249) / 999)))))
+
 
 def effect_cycle_seconds(effect_id, params):
-    """Return one complete repeat period for an auto-colour-compatible effect."""
+    """Return one exact repeat period (seconds) for an effect, synced to phase boundaries."""
     speed = ui_speed_to_engine(params.get('speed', 100))
-    if effect_id in frozenset({'double_metronome', 'metronome', 'rhythmic_fade'}):
-        return (60.0 / max(30, min(240, int(params.get('bpm', 90)))))
-    if effect_id == 'strobe':
-        hz = min(ENGINE_DEFAULTS['flash_limit_hz'], max(0.25, (speed / 100.0)))
-        return (1.0 / (2.0 * hz))
+    if effect_id in ('metronome', 'rhythmic_fade'):
+        return 60.0 / max(30, min(240, int(params.get('bpm', 90))))
+    if effect_id in ('strobe', 'anim_rainbow_strobe'):
+        hz = min(ENGINE_DEFAULTS['flash_limit_hz'], max(0.25, speed / 100.0))
+        return 1.0 / (2.0 * hz)
+    if effect_id == 'anim_double_flash':
+        return 1.0 / max(0.25, speed / 140.0)
+    if effect_id == 'anim_random_pop':
+        return 180.0 / speed
     if effect_id == 'sos':
-        unit = max(0.06, (18.0 / speed))
+        unit = max(0.06, 18.0 / speed)
         return 29.0 * unit
-    if effect_id == 'irregular_heartbeat':
-        return 90.0 / speed
     phase_cycle = 600.0 / speed
     if effect_id == 'box_breathing':
-        return phase_cycle * 4
+        return phase_cycle * 4.0
     if effect_id == 'triple_pulse':
-        return phase_cycle / 2
+        return phase_cycle * 0.5
     return phase_cycle
 
+
 def auto_cycle_color(source_color, completed_cycles):
-    """Keep the selected colour for cycle zero, then step through 12 hues."""
+    """Legacy deterministic hue-step helper kept for compatibility."""
     source = parse_hex(source_color)
-    hue, saturation, value = colorsys.rgb_to_hsv(*((channel / 255.0) for channel in source))
+    hue, saturation, value = colorsys.rgb_to_hsv(*(ch / 255.0 for ch in source))
     cycle = max(0, int(completed_cycles))
     if cycle == 0:
         return '#%02X%02X%02X' % source
-    hue = ((hue + ((cycle % AUTO_COLOR_HUE_STEPS) / AUTO_COLOR_HUE_STEPS)) % 1.0)
+    hue = (hue + ((cycle % AUTO_COLOR_HUE_STEPS) / AUTO_COLOR_HUE_STEPS)) % 1.0
     saturation = max(0.92, saturation)
     value = max(0.95, value)
     rgb = colorsys.hsv_to_rgb(hue, saturation, value)
-    return ('#%02X%02X%02X' % tuple((int(round((channel * 255))) for channel in rgb)))
+    return '#%02X%02X%02X' % tuple(int(round(ch * 255)) for ch in rgb)
+
 
 def _speed_phase(t, params, cycle=6.0):
     speed = ui_speed_to_engine(params.get('speed', 100))
-    return (((max(0.0, t) * speed) / 100.0) / cycle)
+    return (max(0.0, t) * speed / 100.0) / cycle
+
 
 def _pulse(p):
-    return (0.5 - (0.5 * math.cos(((2 * math.pi) * p))))
+    return 0.5 - (0.5 * math.cos(2.0 * math.pi * p))
+
 
 def _ease(t):
     t = max(0.0, min(1.0, float(t)))
-    return ((t * t) * (3.0 - (2.0 * t)))
+    return (t * t) * (3.0 - (2.0 * t))
+
 
 def _pick_palette(palette, p, curve='smoothstep'):
     p = p % 1.0
-    position = (p * (len(palette) - 1))
-    index = min((len(palette) - 2), int(position))
-    return interpolate(palette[index], palette[(index + 1)], (position - index), curve)
+    pos = p * (len(palette) - 1)
+    idx = min(len(palette) - 2, int(pos))
+    return interpolate(palette[idx], palette[idx + 1], pos - idx, curve)
 
-def _custom_frame(effect, t):
-    """Palette effects are not used by any built-in effect; kept for the 'custom_palette' key."""
-    palette = effect.get('palette')
-    if not palette or len(palette) < 2:
-        raise ValueError('Custom palette effect has no palette.')
-    return _pick_palette(list(palette), (t * effect.get('_speed', 1) / 6.0))
 
-def _algorithm(effect, t, base, params, engine, seed):
+def _algorithm(effect, t, base, params, engine, seed, reactive_state=None):
     key = effect['algorithm']
     speed = ui_speed_to_engine(params.get('speed', 100))
     phase = _speed_phase(t, params)
     p = phase % 1.0
-    intensity = (max(0, min(500, int(params.get('intensity', 100)))) / 500.0)
-    minimum = (params.get('minimum', 12) / 100.0)
-    if key == 'custom_palette':
-        return _custom_frame({**effect, '_speed': speed}, t)
-    if key in ('native_breathe', 'deep_breathing', 'box_breathing', 'soft_pulse', 'moonlight'):
-        if key == 'box_breathing':
-            q = ((phase * 0.25) % 1)
-            if q < 0.25:
-                level = interpolate((0.0,), (1.0,), (((q / 0.25) ** 2) * (3 - (2 * (q / 0.25)))))[0]
-            elif q < 0.5:
-                level = 1.0
-            elif q < 0.75:
-                falling = ((q - 0.5) / 0.25)
-                level = (1.0 - ((falling * falling) * (3 - (2 * falling))))
-            else:
-                level = 0.0
-            level = (minimum + ((1 - minimum) * max(0, min(1, level))))
-        elif key == 'moonlight':
-            level = (0.12 + (0.55 * (0.5 + (0.5 * math.sin(((2 * math.pi) * p))))))
-        else:
-            curve = _pulse(p)
-            exponent = 2.2 if key == 'deep_breathing' else 1.0
-            level = (minimum + ((1 - minimum) * (curve ** exponent)))
-            if key == 'native_breathe':
-                level = (0.15 + (0.85 * curve))
-        return tuple(((c * level) for c in base))
-    if key == 'native_pulse':
-        return tuple(((c * ((0.12 + ((0.88 * (1 if p < 0.24 else 0.12)))))) for c in base))
-    if key in ('native_heartbeat', 'double_heartbeat'):
-        # Two beats per cycle ("lub-dub") over a dim resting level.
-        if key == 'native_heartbeat':
-            beats = ((0.0, 0.11, 1.0), (0.2, 0.31, 0.7))
-        else:
-            beats = ((0.0, 0.10, 1.0), (0.18, 0.28, 0.85))
-        level = 0.12
-        for lo, hi, peak in beats:
-            if lo <= p < hi:
-                level = peak
-                break
-        return tuple(((c * level) for c in base))
-    if key in ('native_transform',):
-        start = base if base != (129, 92, 255) else (255, 146, 195)
-        end = (255, 255, 255) if effect['id'] == 'sakuratransform' else (255, 78, 168)
-        return interpolate(start, end, _pulse(p))
-    if key == 'soft_pulse':
-        return tuple(((c * (minimum + ((1 - minimum) * _pulse(p)))) for c in base))
-    if key == 'sharp_pulse':
-        return tuple(((c * (1 if p < 0.08 else minimum)) for c in base))
-    if key in ('rainbow_cycle', 'reverse_rainbow', 'rgb_cycle', 'pastel_spectrum', 'spectrum_drift', 'random_pastel', 'random_warm', 'random_cool', 'random_neon', 'neon_city'):
-        if key == 'spectrum_drift':
-            h = (0.5 + (((0.5 * math.sin(((2 * math.pi) * p))) * params.get('range', 120)) / 360))
-            sat = 0.9
-            val = 0.9
-        elif key in ('random_pastel', 'random_warm', 'random_cool', 'random_neon'):
-            slot = math.floor((phase * 2))
-            rng = random.Random((seed + slot))
-            if key == 'random_neon':
-                h, sat, val = rng.random(), 1.0, 0.95
-            elif key == 'random_pastel':
-                h, sat, val = rng.random(), 0.42 + (rng.random() * 0.16), 0.96
-            elif key == 'random_warm':
-                h, sat, val = rng.uniform(0.0, 0.16), 0.9, 0.95
-            else:
-                h, sat, val = rng.uniform(0.48, 0.78), 0.8, 0.95
-            next_rng = random.Random(((seed + slot) + 1))
-            if key == 'random_neon':
-                h2, s2, v2 = next_rng.random(), 1.0, 0.95
-            elif key == 'random_pastel':
-                h2, s2, v2 = next_rng.random(), 0.5, 0.96
-            elif key == 'random_warm':
-                h2, s2, v2 = next_rng.uniform(0.0, 0.16), 0.9, 0.95
-            else:
-                h2, s2, v2 = next_rng.uniform(0.48, 0.78), 0.8, 0.95
-            blend = _pulse(((phase * 2) % 1))
-            delta = ((((h2 - h) + 0.5) % 1) - 0.5)
-            h = ((h + (delta * blend)) % 1)
-            sat += ((s2 - sat) * blend)
-            val += ((v2 - val) * blend)
-        elif key == 'neon_city':
-            h, sat, val = (p * 3) % 1, 1.0, 0.9 + (0.1 * _pulse(p))
-        else:
-            h = (1 - p) if key == 'reverse_rainbow' else p
-            if key == 'rgb_cycle':
-                rgb_palette = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 0, 0)]
-                return _pick_palette(rgb_palette, p)
-            sat = (params.get('saturation', 45) / 100) if key == 'pastel_spectrum' else (params.get('saturation', 100) / 100)
-            val = 0.95
-        return hsv_to_rgb((h, sat, val))
-    if key in ('two_colour_fade', 'three_colour_fade', 'sunset_transition', 'sunrise', 'sunset_breathe', 'deep_sea', 'arctic_ice', 'forest_mood', 'eclipse', 'random_smooth', 'candlelight', 'fire_flicker', 'ocean_mood', 'aurora', 'lava_glow'):
-        if key == 'two_colour_fade':
-            return interpolate(parse_hex(params.get('color_a', '#815CFF')), parse_hex(params.get('color_b', '#35D7FF')), _pulse(p))
-        if key == 'three_colour_fade':
-            return _pick_palette([parse_hex(params.get('color_a', '#FF3030')), parse_hex(params.get('color_b', '#30FF70')), parse_hex(params.get('color_c', '#3070FF')), parse_hex(params.get('color_a', '#FF3030'))], p)
-        if key == 'sunset_transition':
-            palette = [(255, 218, 135), (255, 119, 81), (180, 58, 80), (67, 38, 91), (255, 218, 135)]
-            return _pick_palette(palette, p)
-        if key == 'sunrise':
-            return _pick_palette([(18, 32, 82), (116, 79, 157), (255, 115, 104), (255, 210, 132), (255, 247, 214), (18, 32, 82)], p)
-        if key == 'sunset_breathe':
-            palette = _pick_palette([(255, 204, 116), (255, 105, 82), (171, 61, 104), (63, 42, 96)], p)
-            return tuple(((c * (0.25 + ((0.75 * intensity) * _pulse(p)))) for c in palette))
-        if key == 'deep_sea':
-            level = (0.25 + ((0.55 * intensity) * _pulse(p)))
-            if p < 0.5:
-                return interpolate((2, 12, 48), (0, 142, 176), (_pulse(p) ** 2))
-            return tuple(((c * level) for c in (1, 42, 110)))
-        if key == 'arctic_ice':
-            return _pick_palette([(22, 84, 148), (72, 208, 242), (216, 250, 255), (72, 208, 242)], p)
-        if key == 'forest_mood':
-            return _pick_palette([(7, 45, 28), (29, 113, 55), (121, 174, 70), (18, 81, 41)], p)
-        if key == 'eclipse':
-            v = _pulse(p)
-            corona = max(0, (1 - (abs((v - 0.82)) * 8)))
-            return (int((9 + (230 * corona))), int((8 + (102 * corona))), int((25 + (12 * corona))))
-        if key == 'random_smooth':
-            slot = math.floor(phase)
-            rng = random.Random((seed + slot))
-            a = hsv_to_rgb((rng.random(), (0.45 + (intensity * 0.5)), (0.45 + (intensity * 0.5))))
-            rng2 = random.Random(((seed + slot) + 1))
-            b = hsv_to_rgb((rng2.random(), (0.45 + (intensity * 0.5)), (0.45 + (intensity * 0.5))))
-            return interpolate(a, b, _pulse((phase % 1)))
-        if key in ('candlelight', 'fire_flicker'):
-            flicker_phase = (((((max(0.0, t) * (3 if key == 'candlelight' else 8))) * speed)) / 100)
-            flicker_step = max(0, int(flicker_phase))
-            base_warm = (255, 126, 34) if key == 'fire_flicker' else (255, 174, 76)
-            low = 0.45 if key == 'fire_flicker' else 0.65
-            def flicker_level(step):
-                rng = random.Random((seed + step))
-                return (low + (((1 - low) * rng.random()) * intensity))
+    intensity = max(0, min(500, int(params.get('intensity', 100)))) / 500.0
+    minimum = max(0, min(90, int(params.get('minimum', 12)))) / 100.0
+    rev = str(params.get('direction', 'forward')) == 'reverse'
+    dp = (1.0 - p) % 1.0 if rev else p
 
-            current = flicker_level(flicker_step)
-            following = flicker_level((flicker_step + 1))
-            level = (current + ((following - current) * _ease((flicker_phase - flicker_step))))
-            return tuple(((c * level) for c in base_warm))
-        if key == 'ocean_mood':
-            hue = (0.53 + (0.1 * math.sin(((2 * math.pi) * p))))
-            val = (0.45 + ((0.45 * intensity) * _pulse(p)))
-            return hsv_to_rgb((hue, 0.88, val))
-        if key == 'aurora':
-            hue = (0.36 + (0.18 * ((math.sin(((2 * math.pi) * p)) + 1) / 2)))
-            val = (0.38 + ((0.58 * intensity) * (0.5 + (0.5 * math.sin(((4 * math.pi) * p))))))
-            return hsv_to_rgb((hue, 0.78, val))
-        if key == 'lava_glow':
-            return _pick_palette([(52, 4, 10), (155, 20, 4), (255, 78, 8), (255, 180, 26), (52, 4, 10)], p)
+    def primary_rgb():
+        if 'color_a' in params:
+            try:
+                return parse_hex(params['color_a'])
+            except Exception:
+                pass
+        return base
+
+    # ---- A. Static
+    if key == 'static_solid':
+        return primary_rgb()
+    if key == 'static_white_balance':
+        temp = max(0, min(100, int(params.get('temperature', 45)))) / 100.0
+        if temp <= 0.5:
+            return interpolate((255, 198, 132), (255, 250, 244), temp / 0.5)
+        return interpolate((255, 250, 244), (140, 224, 255), (temp - 0.5) / 0.5)
+
+    # ---- B. Breathing
+    if key == 'sc_breathing':
+        rgb = primary_rgb()
+        smoothness = max(0, min(100, int(params.get('smoothness', 40)))) / 100.0
+        exp = 1.0 + (1.5 * smoothness)
+        level = minimum + ((1.0 - minimum) * (_pulse(p) ** exp))
+        return tuple(c * level for c in rgb)
+    if key == 'box_breathing':
+        rgb = primary_rgb()
+        hold = max(5, min(40, int(params.get('hold', 25)))) / 100.0
+        ramp = (1.0 - (2.0 * hold)) / 2.0
+        q = (phase * 0.25) % 1.0
+        if q < ramp:
+            amt = _ease(q / max(0.01, ramp))
+        elif q < ramp + hold:
+            amt = 1.0
+        elif q < ramp + hold + ramp:
+            amt = 1.0 - _ease((q - ramp - hold) / max(0.01, ramp))
+        else:
+            amt = 0.0
+        level = minimum + ((1.0 - minimum) * amt)
+        return tuple(c * level for c in rgb)
+    if key in ('native_breathe', 'moonlight'):
+        rgb = primary_rgb()
+        if key == 'moonlight':
+            level = minimum + ((1.0 - minimum) * (0.5 + 0.5 * math.sin(2.0 * math.pi * p)))
+            return tuple(c * level for c in rgb)
+        curve = _pulse(p)
+        level = 0.15 + (0.85 * curve)
+        eid = effect['id']
+        if eid == 'freshbreathe' and rgb == (129, 92, 255):
+            rgb = (90, 215, 255)
+        elif eid == 'pinkbreathe' and rgb == (129, 92, 255):
+            rgb = (255, 118, 184)
+        elif eid == 'sunsetbreathe' and rgb == (129, 92, 255):
+            rgb = (255, 138, 62)
+        return tuple(c * level for c in rgb)
+    if key == 'breath_dual':
+        ca = primary_rgb()
+        cb = parse_hex(params.get('color_b', '#35D7FF'))
+        cycle_idx = int(phase)
+        rgb = ca if (cycle_idx % 2 == 0) else cb
+        level = minimum + ((1.0 - minimum) * (_pulse(p) ** 1.25))
+        return tuple(c * level for c in rgb)
+    if key == 'breath_crimson':
+        rgb = interpolate((110, 8, 22), (255, 132, 32), _pulse(p))
+        level = 0.22 + (0.78 * min(1.0, 0.5 + intensity) * _pulse(p))
+        return tuple(c * level for c in rgb)
+
+    # ---- C. Pulse & Heartbeat
+    if key == 'sc_pulse':
+        sharpness = max(0, min(100, int(params.get('sharpness', 55)))) / 100.0
+        rise_end = 0.36 - (0.28 * sharpness)
+        decay_span = 0.72 - (0.48 * sharpness)
+        if p < rise_end:
+            env = _ease(p / max(0.02, rise_end))
+        else:
+            tail = max(0.0, 1.0 - ((p - rise_end) / max(0.10, decay_span)))
+            env = tail ** (1.2 + 1.4 * sharpness)
+        level = minimum + ((1.0 - minimum) * env)
+        return tuple(c * level for c in primary_rgb())
+    if key == 'pulse_double':
+        rgb = primary_rgb()
+        level = minimum
+        for start, width, peak in ((0.00, 0.16, 1.0), (0.22, 0.16, 1.0)):
+            if start <= p < start + width:
+                amt = math.sin(math.pi * (p - start) / width)
+                level = max(level, minimum + (peak - minimum) * amt)
+        return tuple(c * level for c in rgb)
+    if key == 'triple_pulse':
+        q = (phase * 2.0) % 1.0
+        level = minimum
+        for lo, hi in ((0.0, 0.11), (0.16, 0.27), (0.32, 0.43)):
+            if lo <= q < hi:
+                amt = math.sin(math.pi * (q - lo) / (hi - lo))
+                level = max(level, minimum + ((1.0 - minimum) * (amt ** 0.75)))
+                break
+        return tuple(c * level for c in primary_rgb())
+    if key in ('sc_heartbeat', 'native_heartbeat'):
+        floor = minimum if key == 'sc_heartbeat' else 0.12
+        level = floor
+        for lo, hi, peak in ((0.0, 0.13, 1.0), (0.18, 0.33, 0.76)):
+            if lo <= p < hi:
+                amt = math.sin(math.pi * (p - lo) / (hi - lo))
+                level = max(level, floor + (peak - floor) * amt)
+                break
+        return tuple(c * level for c in primary_rgb())
+    if key == 'double_heartbeat':
+        ca = primary_rgb()
+        cb = parse_hex(params.get('color_b', '#FF3878'))
+        if 0.0 <= p < 0.13:
+            amt = math.sin(math.pi * p / 0.13)
+            scale = minimum + ((1.0 - minimum) * amt)
+            return tuple(c * scale for c in ca)
+        if 0.18 <= p < 0.33:
+            amt = math.sin(math.pi * (p - 0.18) / 0.15)
+            return interpolate(tuple(c * minimum for c in ca), cb, amt, 'sine')
+        return tuple(c * minimum for c in ca)
+    if key == 'rhythmic_fade':
+        phase_bpm = (t * max(30, int(params.get('bpm', 90))) / 60.0) % 1.0
+        depth = max(0.15, min(1.0, intensity * 2.2))
+        level = (1.0 - depth) + (depth * _pulse(phase_bpm))
+        return tuple(c * level for c in primary_rgb())
+    if key == 'metronome':
+        beat = (t * max(30, int(params.get('bpm', 90))) / 60.0) % 1.0
+        double_mode = str(params.get('beats', 'single')) == 'double'
+        if double_mode:
+            on = (beat < 0.08) or (0.16 <= beat < 0.24)
+        else:
+            on = beat < 0.09
+        level = 1.0 if on else 0.09
+        return tuple(c * level for c in primary_rgb())
+
+    # ---- D. Wave
+    if key == 'sc_wave':
+        if str(params.get('wave_shape', 'harmonic')) == 'surge':
+            crest = ((1.0 - math.cos(2.0 * math.pi * p)) / 2.0) ** 1.7
+            sub = 0.20 * max(0.0, math.sin(2.0 * math.pi * p))
+            wave = min(1.0, crest + sub)
+        else:
+            wave = 0.5 + (0.35 * math.sin(2.0 * math.pi * p)) + (0.15 * math.sin(4.0 * math.pi * p + 0.7))
+        depth = 0.35 + (0.65 * min(1.0, intensity * 2.5))
+        level = (1.0 - depth) + (depth * max(0.0, min(1.0, wave)))
+        return tuple(c * level for c in primary_rgb())
+    if key == 'wave_gradient':
+        ca = primary_rgb()
+        cb = parse_hex(params.get('color_b', '#35D7FF'))
+        col = interpolate(ca, cb, _pulse(dp))
+        level = 0.35 + (0.65 * _pulse((dp * 2.0) % 1.0))
+        return tuple(c * level for c in col)
+    if key == 'wave_cyber':
+        col = _pick_palette([(255, 24, 156), (128, 56, 255), (0, 224, 255), (255, 24, 156)], dp)
+        level = 0.45 + (0.55 * _pulse((dp * 2.0) % 1.0))
+        return tuple(c * level for c in col)
+    if key == 'wave_reverse_pulse':
+        col = _pick_palette([(255, 196, 68), (255, 86, 94), (176, 36, 134), (255, 196, 68)], dp)
+        level = 0.45 + (0.55 * _pulse(dp))
+        return tuple(c * level for c in col)
+
+    # ---- E. Rainbow
+    if key == 'rainbow_cycle':
+        sat = max(15, min(100, int(params.get('saturation', 100)))) / 100.0
+        return hsv_to_rgb((dp, sat, 0.96))
+    if key == 'rainbow_wave':
+        amp = 0.45 + (0.55 * min(1.0, 0.45 + intensity * 1.4) * _pulse((dp * 2.0) % 1.0))
+        return hsv_to_rgb((dp, 0.96, amp))
+    if key == 'rainbow_breathe':
+        cycle_idx = int(phase)
+        step_frac = max(15, min(180, int(params.get('hue_step', 50)))) / 360.0
+        h = (cycle_idx * step_frac) % 1.0
+        level = minimum + ((1.0 - minimum) * _pulse(p))
+        return hsv_to_rgb((h, 0.98, level))
+    if key == 'rainbow_pulse':
+        cycle_idx = int(phase * 2.0)
+        q = (phase * 2.0) % 1.0
+        h = (cycle_idx * 0.16) % 1.0
+        level = minimum + ((1.0 - minimum) * max(0.0, 1.0 - (q / 0.55))) if q < 0.55 else minimum
+        return hsv_to_rgb((h, 0.98, level))
+    if key == 'spectrum_drift':
+        hue_range = max(15, min(180, int(params.get('range', 120))))
+        h = (0.5 + (0.5 * math.sin(2.0 * math.pi * p) * hue_range / 360.0)) % 1.0
+        return hsv_to_rgb((h, 0.90, 0.92))
+
+    # ---- F. Gradient
+    if key == 'two_colour_fade':
+        return interpolate(parse_hex(params.get('color_a', '#815CFF')), parse_hex(params.get('color_b', '#35D7FF')), _pulse(p))
+    if key == 'three_colour_fade':
+        stops = [
+            parse_hex(params.get('color_a', '#FF3030')),
+            parse_hex(params.get('color_b', '#30FF70')),
+            parse_hex(params.get('color_c', '#3070FF')),
+            parse_hex(params.get('color_a', '#FF3030')),
+        ]
+        return _pick_palette(stops, p)
+    if key == 'sunset_transition':
+        col = _pick_palette([(255, 218, 135), (255, 119, 81), (180, 58, 80), (67, 38, 91), (255, 218, 135)], p)
+        dip = max(0, min(75, int(params.get('pulse_depth', 15)))) / 100.0
+        level = (1.0 - dip) + (dip * _pulse(p))
+        return tuple(c * level for c in col)
+    if key == 'grad_static_blend':
+        mix = max(0, min(100, int(params.get('mix', 50)))) / 100.0
+        return interpolate(parse_hex(params.get('color_a', '#815CFF')), parse_hex(params.get('color_b', '#35D7FF')), mix)
+    if key == 'grad_prism_sweep':
+        return _pick_palette([(255, 42, 92), (255, 156, 36), (48, 232, 168), (58, 134, 255), (176, 62, 255), (255, 42, 92)], p)
+    if key == 'random_smooth':
+        mood = str(params.get('mood', 'spectrum'))
+        rate = 1.0 if mood == 'spectrum' else 1.8
+        slot = math.floor(phase * rate)
+        frac = (phase * rate) % 1.0
+
+        def sample_hsv(idx):
+            rng = random.Random(seed + idx)
+            if mood == 'neon':
+                return rng.random(), 1.0, 0.96
+            if mood == 'pastel':
+                return rng.random(), 0.40 + (rng.random() * 0.16), 0.96
+            if mood == 'warm':
+                return rng.uniform(0.0, 0.15), 0.90, 0.96
+            if mood == 'cool':
+                return rng.uniform(0.48, 0.78), 0.84, 0.95
+            sat_val = 0.55 + min(0.45, intensity * 0.45)
+            return rng.random(), sat_val, 0.95
+
+        h1, s1, v1 = sample_hsv(slot)
+        h2, s2, v2 = sample_hsv(slot + 1)
+        blend = _pulse(frac)
+        delta = ((h2 - h1 + 0.5) % 1.0) - 0.5
+        return hsv_to_rgb(((h1 + delta * blend) % 1.0, s1 + (s2 - s1) * blend, v1 + (v2 - v1) * blend))
+
+    # ---- G. Reactive
+    if key in ('reactive_type_glow', 'reactive_type_pulse', 'reactive_cadence_heat', 'reactive_activity_fade'):
+        st = reactive_state or {'since_key': 0.2, 'since_any': 0.2, 'cadence': 0.25}
+        since_key = float(st.get('since_key', 999.0))
+        since_any = float(st.get('since_any', 999.0))
+        cadence = float(st.get('cadence', 0.0))
+        rgb = primary_rgb()
+        if key == 'reactive_type_glow':
+            hold = max(1.0, float(params.get('idle_seconds', 4)))
+            amt = max(0.0, min(1.0, 1.0 - (since_any / (hold + 0.8))))
+            level = minimum + ((1.0 - minimum) * _ease(amt))
+            return tuple(c * level for c in rgb)
+        if key == 'reactive_type_pulse':
+            tau = max(0.35, 1.8 - (speed / 180.0))
+            amt = math.exp(-since_key / tau) if since_key < 8.0 else 0.0
+            level = minimum + ((1.0 - minimum) * min(1.0, amt))
+            return tuple(c * level for c in rgb)
+        if key == 'reactive_cadence_heat':
+            heat = max(0.0, min(1.0, cadence * max(0.4, intensity * 2.2)))
+            col = _pick_palette([(38, 108, 255), (146, 72, 255), (255, 52, 168), (255, 168, 36)], heat)
+            level = minimum + ((1.0 - minimum) * (0.35 + 0.65 * heat))
+            return tuple(c * level for c in col)
+        if key == 'reactive_activity_fade':
+            timeout = max(1.0, float(params.get('idle_seconds', 4)))
+            if since_any <= timeout:
+                level = 1.0
+            else:
+                fade = min(1.0, (since_any - timeout) / 1.5)
+                level = 1.0 - ((1.0 - minimum) * _ease(fade))
+            return tuple(c * level for c in rgb)
+
+    # ---- H. Animation
     if key == 'strobe':
-        hz = min(engine['flash_limit_hz'], max(0.25, (speed / 100)))
-        on = (((t * hz) * 2) % 1) < 0.3
-        c = parse_hex(params.get('color_a', '#FFFFFF'))
-        if on:
-            return c
-        return (0, 0, 0)
+        hz = min(engine['flash_limit_hz'], max(0.25, speed / 100.0))
+        on = ((t * hz * 2.0) % 1.0) < 0.30
+        return primary_rgb() if on else (0, 0, 0)
+    if key == 'anim_double_flash':
+        rate = max(0.25, speed / 140.0)
+        q = (t * rate) % 1.0
+        on = (0.0 <= q < 0.10) or (0.18 <= q < 0.28)
+        level = 1.0 if on else minimum
+        return tuple(c * level for c in primary_rgb())
+    if key == 'anim_alternating':
+        ca = primary_rgb()
+        cb = parse_hex(params.get('color_b', '#35D7FF'))
+        q = (phase * 2.0) % 1.0
+        if q < 0.42:
+            return ca
+        if q < 0.50:
+            return interpolate(ca, cb, _ease((q - 0.42) / 0.08))
+        if q < 0.92:
+            return cb
+        return interpolate(cb, ca, _ease((q - 0.92) / 0.08))
+    if key == 'anim_colour_chase':
+        stops = [
+            primary_rgb(),
+            parse_hex(params.get('color_b', '#35D7FF')),
+            parse_hex(params.get('color_c', '#FF4D94')),
+        ]
+        slot = int(phase * 3.0) % 3
+        sub = (phase * 3.0) % 1.0
+        if sub < 0.72:
+            return stops[slot]
+        return interpolate(stops[slot], stops[(slot + 1) % 3], _ease((sub - 0.72) / 0.28))
+    if key == 'anim_rainbow_strobe':
+        hz = min(engine['flash_limit_hz'], max(0.25, speed / 100.0))
+        step = int(t * hz * 2.0)
+        on = ((t * hz * 2.0) % 1.0) < 0.35
+        return hsv_to_rgb(((step * 0.13) % 1.0, 1.0, 1.0)) if on else (0, 0, 0)
+    if key == 'anim_multi_flash':
+        hz = min(engine['flash_limit_hz'], max(0.35, speed / 95.0))
+        slot = int(t * hz * 2.0)
+        q = (t * hz * 2.0) % 1.0
+        h = ((random.Random(seed + slot).randint(0, 11) * 0.083) + 0.02) % 1.0
+        return hsv_to_rgb((h, 1.0, 1.0)) if q < 0.42 else hsv_to_rgb((h, 1.0, 0.12))
+    if key == 'anim_random_pop':
+        pos = (t * speed) / 180.0
+        slot = int(pos)
+        q = pos % 1.0
+        offset = random.Random(seed + slot).uniform(0.05, 0.78)
+        on = offset <= q < (offset + 0.14)
+        level = 1.0 if on else minimum
+        return tuple(c * level for c in primary_rgb())
     if key == 'sos':
         pattern = '...---...'
-        unit = max(0.06, (18.0 / speed))
+        unit = max(0.06, 18.0 / speed)
         durations = [unit if x == '.' else (unit * 3) for x in pattern]
         gap = unit
-        cycle = ((sum(durations) + (gap * (len(pattern) - 1))) + (unit * 6))
+        cycle = sum(durations) + (gap * (len(pattern) - 1)) + (unit * 6)
         x = t % cycle
         on = False
-        for i, length in enumerate(durations):
+        for length in durations:
             if x < length:
                 on = True
                 break
             x -= length + gap
-            continue
-        if on:
-            return parse_hex(params.get('color_a', '#FF3030'))
-        return (0, 0, 0)
-    if key == 'metronome':
-        bpm = int(params.get('bpm', 90))
-        beat = (((t * bpm) / 60) % 1)
-        level = 1 if beat < 0.08 else 0.1
-        return tuple(((c * level) for c in parse_hex(params.get('color_a', '#57A6FF'))))
-    if key == 'double_metronome':
-        beat = (((t * int(params.get('bpm', 90))) / 60) % 1)
-        level = 1.0 if (beat < 0.07 or 0.15 < beat < 0.22) else 0.08
-        return tuple(((c * level) for c in parse_hex(params.get('color_a', '#57A6FF'))))
-    if key == 'rhythmic_fade':
-        phase_bpm = (((t * int(params.get('bpm', 90))) / 60) % 1)
-        return tuple(((c * ((1 - intensity) + (intensity * _pulse(phase_bpm)))) for c in base))
-    if key == 'random_brightness':
-        changing_phase = phase * 2
-        slot = math.floor(changing_phase)
-        def random_level(index):
-            rng = random.Random((seed + index))
-            return (minimum + ((1 - minimum) * rng.random()))
+        return primary_rgb() if on else (0, 0, 0)
 
-        current = random_level(slot)
-        following = random_level((slot + 1))
-        level = (current + ((following - current) * _ease((changing_phase - slot))))
-        return tuple(((c * level) for c in base))
-    if key == 'irregular_heartbeat':
-        q = (((t * speed) / 90) % 1)
-        level = 0.12
-        for lo, hi in ((0.0, 0.07), (0.14, 0.21), (0.44, 0.5)):
-            if lo <= q < hi:
-                level = 1.0
-                break
-        return tuple(((c * level) for c in base))
-    if key == 'triple_pulse':
-        q = ((phase * 2) % 1)
-        level = minimum
-        for lo, hi in ((0.0, 0.08), (0.16, 0.24), (0.32, 0.4)):
-            if lo <= q < hi:
-                level = 1.0
-                break
-        return tuple(((c * level) for c in base))
-    if key.startswith('sc_'):
-        sc_rgb = parse_hex(params.get('color_a', '#815CFF'))
-        if key == 'sc_breathing':
-            level = minimum + ((1.0 - minimum) * (_pulse(p) ** 1.4))
-        elif key == 'sc_pulse':
-            rise = p / 0.14 if p < 0.14 else max(0.0, 1.0 - ((p - 0.14) / 0.52))
-            level = minimum + ((1.0 - minimum) * (rise ** 1.8))
-        elif key == 'sc_fade':
-            if p < 0.35:
-                amt = _ease(p / 0.35)
-            elif p < 0.50:
-                amt = 1.0
-            elif p < 0.85:
-                amt = 1.0 - _ease((p - 0.50) / 0.35)
-            else:
-                amt = 0.0
-            level = minimum + ((1.0 - minimum) * amt)
-        elif key == 'sc_wave':
-            wave = 0.5 + (0.35 * math.sin(2.0 * math.pi * p)) + (0.15 * math.sin(4.0 * math.pi * p + 0.7))
-            depth = 0.35 + (0.65 * min(1.0, intensity * 2.5))
-            level = (1.0 - depth) + (depth * max(0.0, min(1.0, wave)))
-        elif key == 'sc_slow_glow':
-            slow_p = (phase * 0.45) % 1.0
-            floor = max(minimum, 0.25)
-            level = floor + ((1.0 - floor) * _pulse(slow_p))
-        elif key == 'sc_heartbeat':
-            level = minimum
-            for lo, hi, peak in ((0.0, 0.10, 1.0), (0.18, 0.28, 0.82)):
-                if lo <= p < hi:
-                    level = max(minimum, peak)
-                    break
-        elif key == 'sc_shimmer':
-            shimmer_phase = (max(0.0, t) * 4.5 * speed) / 100.0
-            slot = max(0, int(shimmer_phase))
-            floor = max(0.25, 1.0 - min(0.75, 0.25 + intensity * 1.2))
-            cur_v = floor + ((1.0 - floor) * random.Random(seed + slot).random())
-            nxt_v = floor + ((1.0 - floor) * random.Random(seed + slot + 1).random())
-            level = cur_v + ((nxt_v - cur_v) * _ease(shimmer_phase - slot))
-        else:
-            level = 1.0
-        return tuple((c * level) for c in sc_rgb)
+    # ---- I. Single Colour
+    if key == 'sc_shimmer':
+        shimmer_phase = (max(0.0, t) * 4.5 * speed) / 100.0
+        slot = max(0, int(shimmer_phase))
+        floor = max(minimum, min(0.85, 1.0 - min(0.75, 0.25 + intensity * 1.2)))
+        cur_v = floor + ((1.0 - floor) * random.Random(seed + slot).random())
+        nxt_v = floor + ((1.0 - floor) * random.Random(seed + slot + 1).random())
+        level = cur_v + ((nxt_v - cur_v) * _ease(shimmer_phase - slot))
+        return tuple(c * level for c in primary_rgb())
+    if key == 'sc_alternating_dim':
+        level = 1.0 if p < 0.5 else minimum
+        return tuple(c * level for c in primary_rgb())
+
+    # ---- J. Atmosphere (seamless cyclic endpoints!)
+    if key == 'candlelight':
+        liveliness = max(0.0, min(1.0, intensity))
+        rate = 3.0 + (5.0 * liveliness)
+        flicker_phase = (max(0.0, t) * rate * speed) / 100.0
+        flicker_step = max(0, int(flicker_phase))
+        base_warm = interpolate((255, 178, 82), (255, 122, 32), liveliness)
+        low = 0.66 - (0.24 * liveliness)
+
+        def flicker_level(step):
+            return low + ((1.0 - low) * random.Random(seed + step).random())
+
+        cur_l = flicker_level(flicker_step)
+        nxt_l = flicker_level(flicker_step + 1)
+        level = min(1.0, cur_l + ((nxt_l - cur_l) * _ease(flicker_phase - flicker_step)))
+        return tuple(c * level for c in base_warm)
+    if key == 'ocean_mood':
+        hue = 0.53 + (0.09 * math.sin(2.0 * math.pi * p))
+        depth = max(0.25, min(0.85, 0.35 + intensity * 0.7))
+        val = min(1.0, (1.0 - depth) + (depth * _pulse(p)))
+        return hsv_to_rgb((hue, 0.88, val))
+    if key == 'aurora':
+        hue = 0.36 + (0.18 * ((math.sin(2.0 * math.pi * p) + 1.0) / 2.0))
+        val = min(1.0, 0.38 + (0.58 * min(1.5, intensity) * (0.5 + 0.5 * math.sin(4.0 * math.pi * p))))
+        return hsv_to_rgb((hue, 0.78, val))
+    if key == 'lava_glow':
+        return _pick_palette([(52, 4, 10), (155, 20, 4), (255, 78, 8), (255, 180, 26), (52, 4, 10)], p)
+    if key == 'sunrise':
+        return _pick_palette([(18, 32, 82), (116, 79, 157), (255, 115, 104), (255, 210, 132), (255, 247, 214), (18, 32, 82)], p)
+    if key == 'arctic_ice':
+        return _pick_palette([(22, 84, 148), (72, 208, 242), (216, 250, 255), (72, 208, 242), (22, 84, 148)], p)
+    if key == 'forest_mood':
+        return _pick_palette([(7, 45, 28), (29, 113, 55), (121, 174, 70), (29, 113, 55), (7, 45, 28)], p)
+    if key == 'eclipse':
+        v = _pulse(p)
+        corona = max(0.0, 1.0 - (abs(v - 0.82) * 8.0))
+        return (int(9 + 230 * corona), int(8 + 102 * corona), int(25 + 12 * corona))
+
+    # ---- K. Native CLEVO preview approximations
+    if key == 'native_pulse':
+        amt = math.sin(math.pi * p / 0.28) if p < 0.28 else 0.0
+        return tuple(c * (0.14 + 0.86 * amt) for c in base)
+    if key == 'native_transform':
+        eid = effect['id']
+        if eid == 'sakuratransform':
+            return _pick_palette([(255, 146, 195), (255, 224, 238), (255, 92, 168), (255, 146, 195)], p)
+        if eid == 'sakurasunset':
+            return _pick_palette([(255, 132, 186), (255, 164, 76), (222, 68, 128), (255, 132, 186)], p)
+        return hsv_to_rgb((p, 0.92, 0.96))
+
     return base
 
-EFFECTS = tuple((NATIVE + SOFTWARE + SINGLE_COLOUR_EFFECTS))
-_EFFECT_BY_ID = {effect['id']: effect for effect in EFFECTS}
+
+_EFFECT_BY_ID_MAP = _EFFECT_BY_ID
+
 
 def registry():
     return [dict(item, parameters=[dict(p) for p in item['parameters']]) for item in EFFECTS]
+
 
 def get_effect(effect_id):
     try:
         return _EFFECT_BY_ID[effect_id]
     except KeyError as exc:
-        raise ValueError(('Unknown effect: ' + str(effect_id))) from exc
+        raise ValueError('Unknown effect: ' + str(effect_id)) from exc
+
+
+def categories():
+    seen = []
+    for c in CATEGORY_ORDER:
+        if any(e['category'] == c for e in EFFECTS):
+            seen.append(c)
+    for e in EFFECTS:
+        if e['category'] not in seen:
+            seen.append(e['category'])
+    return seen
+
+
+def category_counts():
+    counts = {}
+    for e in EFFECTS:
+        counts[e['category']] = counts.get(e['category'], 0) + 1
+    return counts
+
 
 def default_parameters(effect_id):
     return {p['id']: p['default'] for p in get_effect(effect_id)['parameters']}
+
 
 def validate_parameters(effect_id, values):
     result = default_parameters(effect_id)
     if not isinstance(values, dict):
         return result
+    merged = dict(values)
+    if merged.get('auto_color') is True and 'random_after_cycle' in result and 'random_after_cycle' not in merged:
+        merged['random_after_cycle'] = True
+        merged.setdefault('random_color_mode', 'avoid_previous')
+
     definitions = {p['id']: p for p in get_effect(effect_id)['parameters']}
-    for key, value in values.items():
+    for key, value in merged.items():
         definition = definitions.get(key)
         if not definition:
             continue
@@ -424,17 +1240,32 @@ def validate_parameters(effect_id, values):
                     continue
             elif kind == 'color':
                 parse_hex(value)
-                value = ('#' + value.strip().lstrip('#').upper())
+                value = '#' + value.strip().lstrip('#').upper()
+            elif kind == 'choice':
+                valid = {k for k, _lbl in definition.get('choices', ())}
+                if str(value) not in valid:
+                    continue
+                value = str(value)
+            elif kind == 'palette':
+                value = ', '.join(parse_palette_list(value))
             result[key] = value
         except (TypeError, ValueError, OverflowError):
             pass
-        continue
     return result
 
-def render_global(effect_id, elapsed, base_color='#815CFF', params=None, seed=1):
+
+def render_global(effect_id, elapsed, base_color='#815CFF', params=None, seed=1, reactive_state=None):
     effect = get_effect(effect_id)
     values = default_parameters(effect_id)
     if params:
         values.update(validate_parameters(effect_id, params))
-    rgb = _algorithm(effect, max(0.0, float(elapsed)), parse_hex(base_color), values, ENGINE_DEFAULTS, int(seed))
-    return tuple((max(0, min(255, int(round(channel)))) for channel in rgb))
+    rgb = _algorithm(
+        effect,
+        max(0.0, float(elapsed)),
+        parse_hex(base_color),
+        values,
+        ENGINE_DEFAULTS,
+        int(seed),
+        reactive_state=reactive_state,
+    )
+    return tuple(max(0, min(255, int(round(channel)))) for channel in rgb)

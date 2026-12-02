@@ -23,17 +23,20 @@ def icon_badge(theme, parent, icon, fg, bg, surface, size=38):
 
     def draw():
         try:
-            canvas.delete('all')
             p = theme.p
-            photo = theme.circle(side, p[bg])
-            if photo is not None:
-                canvas.create_image(0, 0, image=photo, anchor='nw')
-                canvas._badge_photo = photo
-            else:
-                canvas.create_oval(0, 0, side - 1, side - 1, fill=p[bg], outline='')
-            import icons
-            icons.draw(canvas, icon, side / 2.0, side / 2.0, side * 0.48, p[fg], surface=p[bg])
-            canvas.configure(bg=p[surface] if surface in p else surface)
+            K.swap_begin(canvas)
+            try:
+                photo = theme.circle(side, p[bg])
+                if photo is not None:
+                    canvas.create_image(0, 0, image=photo, anchor='nw')
+                    canvas._badge_photo = photo
+                else:
+                    canvas.create_oval(0, 0, side - 1, side - 1, fill=p[bg], outline='')
+                import icons
+                icons.draw(canvas, icon, side / 2.0, side / 2.0, side * 0.48, p[fg], surface=p[bg])
+                canvas.configure(bg=p[surface] if surface in p else surface)
+            finally:
+                K.swap_end(canvas)
         except tk.TclError:
             pass
 

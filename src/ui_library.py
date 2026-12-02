@@ -88,6 +88,8 @@ class PresetCard(tk.Canvas):
         self.configure(cursor='hand2')
 
     def _click(self, event):
+        if self.theme.was_drag_scrolled():
+            return
         if not (0 <= event.x <= self._cw and 0 <= event.y <= self._ch):
             return
         action = self._zone_at(event.x, event.y)
@@ -124,56 +126,65 @@ class PresetCard(tk.Canvas):
                         lambda: (app.delete_preset_named(name), self.ui.notify('Preset deleted.', 'ok')), yes_text='Delete', danger=True)
 
     def restyle(self):
-        self._draw()
+        self._draw(force=True)
 
     # -- paint
-    def _draw(self):
+    def _draw(self, force=False):
         theme, p, app = self.theme, self.theme.p, self.ui.app
         try:
-            self.delete('all')
             w, h = self._cw, self._ch
             value = str(app.presets.get(self.name, '000000')).lstrip('#').upper()
             active = self.page.active_name == self.name
-            fill = p['CARD_HI'] if self._hover else p['CARD']
-            outline = p['ACCENT'] if (active or self._focus) else (p['BORDER_HI'] if self._hover else p['BORDER'])
-            K.draw_round(self, theme, w, h, theme.px(12), fill, outline, p['BG'])
+            fav = self.name in app.preset_favorites
+            sig = (w, h, value, active, fav, self._hover, self._focus, self._hot, theme.mode)
+            if not force and sig == getattr(self, '_draw_sig', None):
+                return
+            self._draw_sig = sig
+            K.swap_begin(self, clear_tags=('shape', 'swatch', 'ap', 'hot_star', 'hot_edit', 'hot_copy', 'hot_trash'))
+            try:
+                fill = p['CARD_HI'] if self._hover else p['CARD']
+                outline = p['ACCENT'] if (active or self._focus) else (p['BORDER_HI'] if self._hover else p['BORDER'])
+                K.draw_round(self, theme, w, h, theme.px(12), fill, outline, p['BG'])
 
-            pad = theme.px(11)
-            sw_h = theme.px(44)
-            swatch_hex = '#' + value
-            K.draw_round(self, theme, w - 2 * pad, sw_h, theme.px(9), swatch_hex, p['BORDER'], fill, tag='swatch')
-            self.move('swatch', pad, pad)
+                pad = theme.px(11)
+                sw_h = theme.px(44)
+                swatch_hex = '#' + value
+                K.draw_round(self, theme, w - 2 * pad, sw_h, theme.px(9), swatch_hex, p['BORDER'], fill, tag='swatch')
+                self.move('swatch', pad, pad)
 
-            ink_on_swatch = self._contrast(value)
-            if active:
-                bw, bh = theme.px(56), theme.px(18)
-                bx, by = w - pad - bw - theme.px(7), pad + theme.px(7)
-                badge_bg = p['ACCENT_TEXT'] if ink_on_swatch == '#FFFFFF' else '#FFFFFF'
-                K.draw_round(self, theme, bw, bh, bh // 2, badge_bg, None, swatch_hex, tag='ap')
-                self.move('ap', bx, by)
-                self.create_text(bx + bw / 2.0, by + bh / 2.0, text='APPLIED', fill=p['ACCENT'] if badge_bg != '#FFFFFF' else '#101420', font=theme.font('caption'))
+                ink_on_swatch = self._contrast(value)
+                if active:
+                    bw, bh = theme.px(56), theme.px(18)
+                    bx, by = w - pad - bw - theme.px(7), pad + theme.px(7)
+                    dark_swatch = ink_on_swatch == '#FFFFFF'
+                    badge_bg = '#F4F7FE' if dark_swatch else '#121622'
+                    badge_fg = '#101521' if dark_swatch else '#FFFFFF'
+                    K.draw_round(self, theme, bw, bh, bh // 2, badge_bg, p['BORDER'], swatch_hex, tag='ap')
+                    self.move('ap', bx, by)
+                    self.create_text(bx + bw / 2.0, by + bh / 2.0, text='APPLIED', fill=badge_fg, font=theme.font('caption'))
 
-            name_txt = clip_text(theme, self.name, 'body_b', w - 2 * pad)
-            self.create_text(pad + 2, pad + sw_h + theme.px(16), text=name_txt, anchor='w', fill=p['TEXT'], font=theme.font('body_b'))
+                name_txt = clip_text(theme, self.name, 'body_b', w - 2 * pad)
+                self.create_text(pad + 2, pad + sw_h + theme.px(16), text=name_txt, anchor='w', fill=p['TEXT'], font=theme.font('body_b'))
 
-            hint = self.LABELS.get(self._hot) if self._hot else '#' + value
-            if self._hot == 'star' and self.name in app.preset_favorites:
-                hint = 'Remove favourite'
-            hint_font = theme.font('caption' if self._hot else 'small')
-            self.create_text(pad + 2, h - pad - theme.px(11), text=hint, anchor='w', fill=p['ACCENT'] if self._hot else p['TEXT3'], font=hint_font)
+                hint = self.LABELS.get(self._hot) if self._hot else '#' + value
+                if self._hot == 'star' and fav:
+                    hint = 'Remove favourite'
+                hint_font = theme.font('caption' if self._hot else 'small')
+                self.create_text(pad + 2, h - pad - theme.px(11), text=hint, anchor='w', fill=p['ACCENT'] if self._hot else p['TEXT3'], font=hint_font)
 
-            for action, (x0, y0, x1, y1) in self._zones().items():
-                hot = self._hot == action
-                if hot:
-                    K.draw_round(self, theme, x1 - x0, y1 - y0, theme.px(7), p['FIELD'], p['BORDER'], fill, tag='hot_%s' % action)
-                    self.move('hot_%s' % action, x0, y0)
-                name_icon = action
-                colour = p['TEXT2'] if not hot else (p['ERROR'] if action == 'trash' else p['TEXT'])
-                if action == 'star':
-                    fav = self.name in app.preset_favorites
-                    name_icon = 'star_fill' if fav else 'star'
-                    colour = p['WARN'] if fav else colour
-                icons.draw(self, name_icon, (x0 + x1) / 2, (y0 + y1) / 2, theme.px(15), colour, surface=fill)
+                for action, (x0, y0, x1, y1) in self._zones().items():
+                    hot = self._hot == action
+                    if hot:
+                        K.draw_round(self, theme, x1 - x0, y1 - y0, theme.px(7), p['FIELD'], p['BORDER_HI'], fill, tag='hot_%s' % action)
+                        self.move('hot_%s' % action, x0, y0)
+                    name_icon = action
+                    colour = p['TEXT2'] if not hot else (p['ERROR'] if action == 'trash' else p['TEXT'])
+                    if action == 'star':
+                        name_icon = 'star_fill' if fav else 'star'
+                        colour = p['WARN'] if fav else colour
+                    icons.draw(self, name_icon, (x0 + x1) / 2, (y0 + y1) / 2, theme.px(15), colour, surface=fill)
+            finally:
+                K.swap_end(self)
         except tk.TclError:
             pass
 
@@ -246,8 +257,8 @@ class LibraryPage(Page):
             self._stop_tick()
             self.refresh_presets()
         if hasattr(self, 'area'):
-            self.area.scroll_top()
             self.area.relayout(force=True)
+            self.area.scroll_top()
 
     def _update_header(self):
         if self.tab == 'presets':
@@ -318,8 +329,8 @@ class LibraryPage(Page):
         self.search = K.Field(tools, theme, self.query, width=16, icon='search', hint='Search name or HEX…', surface='CARD_SUB', clearable=True)
         self.search.pack(side='left', fill='x', expand=True)
         self.query.trace_add('write', lambda *_: self._queue_presets())
-        Select(tools, theme, [ALL_CATEGORIES] + list(preset_model.CATEGORIES), self.category, command=lambda *_: self.refresh_presets(), surface='CARD_SUB', width=172).pack(side='left', padx=(theme.px(8), 0))
-        Select(tools, theme, list(preset_model.SORTS), self.sort, command=lambda *_: self.refresh_presets(), surface='CARD_SUB', width=152).pack(side='left', padx=(theme.px(8), 0))
+        Select(tools, theme, [ALL_CATEGORIES] + list(preset_model.CATEGORIES), self.category, command=lambda *_: self.refresh_presets(reset_scroll=True), surface='CARD_SUB', width=172).pack(side='left', padx=(theme.px(8), 0))
+        Select(tools, theme, list(preset_model.SORTS), self.sort, command=lambda *_: self.refresh_presets(reset_scroll=True), surface='CARD_SUB', width=152).pack(side='left', padx=(theme.px(8), 0))
 
         chips = K.frame(theme, toolbar.body, 'CARD_SUB')
         chips.pack(fill='x', pady=(theme.px(10), 0))
@@ -338,13 +349,13 @@ class LibraryPage(Page):
                 self.ui.root.after_cancel(self._preset_job)
             except tk.TclError:
                 pass
-        self._preset_job = self.ui.root.after(120, self.refresh_presets)
+        self._preset_job = self.ui.root.after(120, lambda: self.refresh_presets(reset_scroll=True))
 
     def _set_view(self, key):
         self.view = key
         for name, chip in self.view_chips.items():
             chip.configure(selected=(name == key))
-        self.refresh_presets()
+        self.refresh_presets(reset_scroll=True)
 
     def _current_active(self):
         app = self.ui.app
@@ -361,20 +372,30 @@ class LibraryPage(Page):
         app = self.ui.app
         return preset_model.filter_and_sort(app.presets, app.preset_favorites, app.preset_recent, self.query.get(), self.view, self.category.get(), self.sort.get())
 
-    def refresh_presets(self, force=False):
+    def refresh_presets(self, force=False, reset_scroll=False):
         if not self.built:
             return
         self._preset_job = None
         app = self.ui.app
         names = self.visible_presets()
         self.active_name = self._current_active()
-        sig = (tuple(names), tuple(app.presets.items()), tuple(sorted(app.preset_favorites)), int(app.bright.get()), self.ui.theme.mode, self.active_name, bool(app.light_on))
+        sig = (tuple(names), tuple(app.presets.items()), tuple(sorted(app.preset_favorites)), self.ui.theme.mode, self.active_name, bool(app.light_on))
         self._update_header()
         total = len(app.presets)
-        self.count_label.configure(text='%d of %d presets' % (len(names), total) if total else '0 presets')
+        cnt_text = '%d of %d presets' % (len(names), total) if total else '0 presets'
+        if self.count_label.cget('text') != cnt_text:
+            self.count_label.configure(text=cnt_text)
         if sig == self._sig and not force:
+            if reset_scroll and hasattr(self, 'area'):
+                self.area.scroll_top()
             return
         self._sig = sig
+        if names and tuple(names) == tuple(self.cards.keys()) and self.empty_presets_card is None:
+            for card in self.cards.values():
+                card._draw(force=force)
+            if reset_scroll and hasattr(self, 'area'):
+                self.area.scroll_top()
+            return
         for card in self.cards.values():
             card.destroy()
         self.cards = {}
@@ -385,12 +406,16 @@ class LibraryPage(Page):
             self._presets_empty(total)
             if hasattr(self, 'area'):
                 self.area.relayout()
+                if reset_scroll:
+                    self.area.scroll_top()
             return
         for name in names:
             self.cards[name] = PresetCard(self._flow_body, self.ui, self, name)
         self._cols = 0
         if hasattr(self, 'area'):
             self.area.relayout()
+            if reset_scroll:
+                self.area.scroll_top()
 
     def _presets_empty(self, total):
         theme = self.ui.theme
@@ -415,7 +440,8 @@ class LibraryPage(Page):
         theme = self.ui.theme
         items = []
         y = pady
-        self.head_card.place(x=padx, y=y, width=cw)
+        self.head_card.place(x=padx, y=y, width=cw, height='')
+        self.head_card.update_idletasks()
         self.head_card.update_idletasks()
         hh = int(self.head_card.winfo_reqheight())
         items.append((self.head_card, padx, y, cw, hh))
@@ -429,7 +455,8 @@ class LibraryPage(Page):
         if self.tab == 'presets':
             for w in sched_widgets:
                 w.place_forget()
-            self.toolbar.place(x=padx, y=y, width=cw)
+            self.toolbar.place(x=padx, y=y, width=cw, height='')
+            self.toolbar.update_idletasks()
             self.toolbar.update_idletasks()
             th = int(self.toolbar.winfo_reqheight())
             items.append((self.toolbar, padx, y, cw, th))
@@ -458,7 +485,8 @@ class LibraryPage(Page):
         else:
             for w in preset_widgets:
                 w.place_forget()
-            self.summary_card.place(x=padx, y=y, width=cw)
+            self.summary_card.place(x=padx, y=y, width=cw, height='')
+            self.summary_card.update_idletasks()
             self.summary_card.update_idletasks()
             sh = int(self.summary_card.winfo_reqheight())
             items.append((self.summary_card, padx, y, cw, sh))
@@ -477,7 +505,8 @@ class LibraryPage(Page):
             y += row_h + theme.px(10)
 
             for card in self._sched_items:
-                card.place(x=padx, y=y, width=cw)
+                card.place(x=padx, y=y, width=cw, height='')
+                card.update_idletasks()
                 card.update_idletasks()
                 ch = int(card.winfo_reqheight())
                 items.append((card, padx, y, cw, ch))
@@ -492,7 +521,7 @@ class LibraryPage(Page):
             return
         active = self._current_active()
         if active != self.active_name:
-            self.refresh_presets(force=True)
+            self.refresh_presets()
 
     # ================================================================== scheduler
     def _build_scheduler(self, parent):

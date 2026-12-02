@@ -4,29 +4,26 @@ All notable verified changes documented for **G6 KF RGB Control Centre** are rec
 
 ---
 
-## [2.0.0] — Open-Source Release Preparation
+## [2.0.0] — Effects Upgrade & v2.0.0 Release
 
 ### Added
-- **Single-Colour Effects category** (`7` dedicated effects in `Effects Studio` while keeping hue fixed):
-  - `Single Colour Breathing` (`sc_breathing`)
-  - `Single Colour Pulse` (`sc_pulse`)
-  - `Single Colour Fade` (`sc_fade`)
-  - `Single Colour Wave` (`sc_wave`)
-  - `Single Colour Slow Glow` (`sc_slow_glow`)
-  - `Single Colour Heartbeat` (`sc_heartbeat`)
-  - `Single Colour Shimmer` (`sc_shimmer`)
-  - Expanded total effect library to **55 effects** (`9` Native CLEVO + `39` multi/dynamic software + `7` Single-Colour).
-- **Tray Quick Presets**: Replaced hardcoded Quick Colours in the system tray menu with dynamic **Quick Presets** backed by `presets.json`, supporting instant selection, active checkmark state, live refresh when creating/editing/deleting presets, and empty-state feedback.
-- **Tray Off Sleep Timer**: Replaced `Cancel timer` in the tray **Sleep timer** submenu with **Off Sleep Timer**, cancelling the timer cleanly, disabling `sleepTimerEnabled`, syncing the Settings toggle, and persisting across restarts.
-- **Official RGB Wave Application Icon & Luminous Waves Background**:
-  - Multi-resolution `g6kf_icon.ico` (16, 20, 24, 32, 40, 48, 64, 128 px 32-bit DIB + 256 px PNG) applied to the EXE, title bar, taskbar (`AppUserModelID` + Win32 `WM_SETICON`), and tray icon.
-  - Permanent single-root fixed wallpaper architecture (`ui_atmosphere.py` + `ui_shell.py`) supporting Dark mode and ~30%-wave Light mode with smooth content-only `ScrollArea(flow=True)` scrolling.
-- **Open-source documentation & build suite**: Added `README.md`, `LICENSE` (MIT), `BUILD.md`, `DEVICE_COMPATIBILITY.md`, `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`, `RELEASE_NOTES.md`, `.gitignore`, and clean `engine/README.md` separation.
+- **Expanded 60-Effect Library across 11 Categories** (`src/effect_library.py`, [`docs/EFFECTS_UPGRADE.md`](docs/EFFECTS_UPGRADE.md)):
+  - `Static` (`2`), `Breathing` (`4`), `Pulse` (`7`), `Wave` (`4`), `Rainbow` (`5`), `Gradient` (`6`), `Reactive` (`4`), `Animation` (`8`), `Single Colour` (`2`), `Atmosphere` (`9`), and `Native CLEVO` (`9`).
+- **Cycle-Synchronized Random Colour Engine** (`src/cycle_color.py`): Smooth or instant cycle-synced random colour transitions across curated spectra, built-in palettes, or user palette colours strictly on completed cycles.
+- **Win32 RawInput Reactive Effects** (`src/reactive_input.py`): Zone-wide keyboard activity monitor powering `Typing Glow`, `Typing Pulse`, `Typing Cadence Heat`, and `Activity Fade` without keystroke logging or per-key hardware requirements.
+- **Keyboard Device Selector & Auto Engine/DLL Discovery** (`src/device_manager.py`): Sidebar device switcher with automatic SMBIOS/PnP filtering (HID/USB clutter excluded) and automatic fallback lookup for bundled, OEM Control Center, and Windows DriverStore `InsydeDCHU.dll`.
+- **Active Lighting Direct Navigation**: Clicking the **Effects** button inside Command Home's **Active Lighting** card switches to **Effects Studio**, clears conflicting search/view filters if needed, scrolls directly to the running effect, and highlights it as `ACTIVE`.
+- **Single-File Release Packaging (`build\build_onefile.bat`)**: Produces standalone `dist\G6 KF RGB Control Centre.exe` bundling assets and optional local `engine/` binaries cleanly while keeping source control free of proprietary drivers.
+- **Tray Quick Presets & Off Sleep Timer**: Dynamic **Quick Presets** synced with `presets.json`, active checkmarks, and **Off Sleep Timer** synchronization with Settings.
+- **Official RGB Wave Application Icon & Stationary Luminous Waves Canvas**: Multi-resolution `g6kf_icon.ico` + fixed single-root `ui_atmosphere.py` background supporting Dark & Light modes cleanly.
+
+### Changed & Improved
+- **Decoupled 30 FPS Preview & Async Coalesced Hardware Worker** (`src/g6kf_rgb_tray.py`): Renders the 3D keyboard stage smoothly at `~30 FPS` (`PREVIEW_FRAME_INTERVAL = 0.033`) while coalescing `CLEVO_KeyboardColour.exe` writes onto an asynchronous worker thread (`HARDWARE_FRAME_INTERVAL = 0.25`, `SOFTWARE_TRANSITION_SECONDS = 0.75`).
+- **Consolidated Legacy Effect Library**: Replaced redundant/duplicate patterns with the streamlined `60`-effect catalogue and added automatic schema migration (`resolve_legacy_effect`) for older saved settings, favourites, and schedules.
 
 ### Fixed
-- **Window minimize/restore & startup flash**: Eliminated white/black flash frames via zero-alpha initialization until initial UI & wallpaper render completes and stable viewport repainting on restore.
-- **Settings UI layout polish**: Fixed Sleep Timer status box initial sizing (`Inactive · 00:00:00`) and Backup & Restore button spacing (`Import…`, `Export…`, `Restore defaults`).
-- **Dynamic Effects Studio subtitle**: Updated header subtitle from static `48` to dynamic `%d lighting effects` (`55`).
-- **Lifecycle & shutdown safety**: Guarded `log_line` against `RuntimeError` when the Tk main loop is inactive and cancelled pending debounced save/effect/schedule timers cleanly in `quit_app()`.
-- **Portable asset/engine resolution**: Updated `base_dir()`, `ui_atmosphere._asset_path()`, and `build\make_icon.py` to work cleanly from organized `src/` / `build/` subdirectories as well as frozen PyInstaller `_MEIPASS` bundles.
-- **Code cleanup**: Removed unused imports and dead helper functions (`hex_colour`, `theme_color`, `ctypes_atan`) and redundant unreachable `return` statements.
+- **Dark & Light Theme Contrast & `1px` Structural Borders**: Audited all cards, inputs, switches, dropdowns, dialogs, scrollbars, and hover states across both themes for crisp contrast and uniform `1px` divider/border weight.
+- **Consistent Dropdown & Popup Toggle Behaviour**: Clicking an open trigger closes it cleanly; clicking another trigger switches popups; Escape, click-outside, item selection, and page changes dismiss active popups reliably.
+- **Upward Device Selector Popup**: Anchors cleanly above the bottom sidebar device selector trigger so it never clips off the bottom window edge.
+- **Effect Category & Filter Scrolling**: Switching categories or search filters resets list scroll cleanly to the top, eliminating empty scroll offsets.
+- **Window Minimize/Restore & Lifecycle Safety**: Eliminated startup/restore flash frames via initial alpha choreography, guarded `log_line` shutdown paths, and cancelled pending timers cleanly in `quit_app()`.

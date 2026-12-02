@@ -3,12 +3,13 @@
 Everything draws from theme tokens (see ui_kit.Theme), so a theme switch is a data change.
 """
 import colorsys
+import time
 import tkinter as tk
 
 import colorwheel
 import icons
 import theme as T
-from ui_kit import Tooltip, draw_round, ease_out, frame, label, RButton, Field
+from ui_kit import Tooltip, draw_round, ease_out, frame, label, RButton, Field, swap_begin, swap_end, workarea_for
 
 try:
     from PIL import ImageTk
@@ -41,33 +42,108 @@ def _surface(theme, token):
 class Select(tk.Canvas):
     """Dropdown. Shows the current value; a click opens a themed list popup (scrolls when long)."""
     ROW = 30
+    _OPEN = None
 
-    def __init__(self, parent, theme, values=(), variable=None, command=None, surface='CARD', width=180, placeholder='Select…', max_rows=8, icon=None, tooltip=None):
+    @classmethod
+    def close_all(cls, exclude=None):
+        current = cls._OPEN
+        if current is not None and current is not exclude:
+            cls._OPEN = None
+            try:
+                current.close()
+            except Exception:
+                pass
+
+    @classmethod
+    def _on_theme_interaction(cls, widget=None):
+        current = cls._OPEN
+        if current is None or widget is current:
+            return
+        if widget is getattr(current, '_list', None) or widget is getattr(current, '_popup', None):
+            return
+        cls.close_all()
+
+    @classmethod
+    def _on_global_press(cls, widget=None, event=None):
+        current = cls._OPEN
+        if current is None:
+            return
+        if widget is current:
+            return
+        pop = getattr(current, '_popup', None)
+        lst = getattr(current, '_list', None)
+        if widget is lst or widget is pop or (widget is not None and pop is not None and getattr(widget, 'winfo_toplevel', lambda: None)() is pop):
+            if event is not None and pop is not None and getattr(event, 'x_root', None) is not None:
+                try:
+                    px, py = pop.winfo_rootx(), pop.winfo_rooty()
+                    pw, ph = pop.winfo_width(), pop.winfo_height()
+                    if not (px <= event.x_root <= px + pw and py <= event.y_root <= py + ph):
+                        cls.close_all()
+                except tk.TclError:
+                    cls.close_all()
+            return
+        cls.close_all()
+
+    @classmethod
+    def wheel_at(cls, event, direction=None):
+        current = cls._OPEN
+        if current is None:
+            return False
+        pop = getattr(current, '_popup', None)
+        if pop is None:
+            return False
+        try:
+            rx, ry = int(pop.winfo_rootx()), int(pop.winfo_rooty())
+            rw, rh = int(pop.winfo_width()), int(pop.winfo_height())
+            if rx <= int(event.x_root) <= rx + rw and ry <= int(event.y_root) <= ry + rh:
+                current._list_wheel(event, direction)
+                return True
+        except (tk.TclError, TypeError, ValueError):
+            pass
+        return False
+
+    def __init__(self, parent, theme, values=(), variable=None, command=None, surface='CARD', width=180, placeholder='Select…', max_rows=8, icon=None, tooltip=None, direction='auto'):
         self.theme = theme
         self.values = list(values)
         self.variable = variable if variable is not None else tk.StringVar(value='')
         self.command, self.surface, self.placeholder, self.max_rows, self.icon = command, surface, placeholder, max_rows, icon
+        self.direction = direction if direction in ('auto', 'up', 'down') else 'auto'
         self._state = 'normal'
         self._hover = self._focus = False
         self._popup = self._list = None
         self._hot = -1
         self._offset = 0
-        self._outside = self._moved = None
+        self._visible_count = 0
+        self._open_upward = False
+        self._prev_grab = None
+        self._focus_loss_job = None
+        self._anim_job = None
+        self._outside = self._moved = self._esc_bind = self._unmap_bind = self._deact_bind = None
+        self._draw_sig = None
         self._cw, self._ch = theme.px(width), theme.px(36)
         super().__init__(parent, width=self._cw, height=self._ch, bd=0, highlightthickness=0, takefocus=1, cursor='hand2')
+        if not getattr(theme, '_select_hooked', False):
+            theme.on_interaction(Select._on_theme_interaction)
+            theme.set_popup_dismiss(Select._on_global_press)
+            theme._select_hooked = True
         theme.bind(self, bg=surface)
         theme.register(self)
         self.variable.trace_add('write', lambda *a: self._draw())
         self.bind('<Enter>', lambda e: self._set(hover=True), add='+')
         self.bind('<Leave>', lambda e: self._set(hover=False), add='+')
-        self.bind('<FocusIn>', lambda e: self._set(focus=True), add='+')
-        self.bind('<FocusOut>', lambda e: self._set(focus=False), add='+')
+        self.bind('<FocusIn>', self._on_focus_in, add='+')
+        self.bind('<FocusOut>', self._on_focus_out, add='+')
         self.bind('<ButtonPress-1>', self._on_press, add='+')
         self.bind('<Configure>', self._on_configure, add='+')
-        self.bind('<space>', self._toggle_key, add='+')
-        self.bind('<Return>', self._toggle_key, add='+')
-        self.bind('<Down>', lambda e: self._step_value(1), add='+')
-        self.bind('<Up>', lambda e: self._step_value(-1), add='+')
+        self.bind('<space>', self._on_trigger_activate, add='+')
+        self.bind('<Return>', self._on_trigger_activate, add='+')
+        self.bind('<Escape>', self._on_trigger_escape, add='+')
+        self.bind('<Down>', lambda e: self._on_trigger_arrow(1), add='+')
+        self.bind('<Up>', lambda e: self._on_trigger_arrow(-1), add='+')
+        self.bind('<Home>', lambda e: self._list_key(-10 ** 6) if self._popup is not None else None, add='+')
+        self.bind('<End>', lambda e: self._list_key(10 ** 6) if self._popup is not None else None, add='+')
+        self.bind('<Prior>', lambda e: self._list_key(-self._visible_rows()) if self._popup is not None else None, add='+')
+        self.bind('<Next>', lambda e: self._list_key(self._visible_rows()) if self._popup is not None else None, add='+')
         self.bind('<Destroy>', lambda e: self.close(), add='+')
         if tooltip:
             Tooltip(self, tooltip, theme)
@@ -82,16 +158,25 @@ class Select(tk.Canvas):
 
     def configure(self, cnf=None, **options):
         options = dict(cnf or {}, **options)
+        changed = False
         if 'values' in options:
-            self.values = list(options.pop('values'))
+            new_vals = list(options.pop('values'))
+            if new_vals != self.values:
+                self.values = new_vals
+                changed = True
         if 'state' in options:
-            self._state = options.pop('state')
-            super().configure(cursor='hand2' if self._state == 'normal' else '')
+            new_st = options.pop('state')
+            if new_st != self._state:
+                self._state = new_st
+                super().configure(cursor='hand2' if self._state == 'normal' else '')
+                changed = True
         if 'command' in options:
             self.command = options.pop('command')
         if options:
             super().configure(**options)
-        self._draw()
+            changed = True
+        if changed:
+            self._draw()
 
     config = configure
 
@@ -103,17 +188,54 @@ class Select(tk.Canvas):
         return super().cget(key)
 
     def restyle(self):
+        self._draw_sig = None
         self._draw()
         if self._popup is not None:
             self._draw_list()
 
     # -- state
     def _set(self, hover=None, focus=None):
-        if hover is not None:
+        changed = False
+        if hover is not None and hover != self._hover:
             self._hover = hover
-        if focus is not None:
+            changed = True
+        if focus is not None and focus != self._focus:
             self._focus = focus
-        self._draw()
+            changed = True
+        if changed:
+            self._draw()
+
+    def _on_focus_in(self, _event=None):
+        if self._focus_loss_job is not None:
+            try:
+                self.after_cancel(self._focus_loss_job)
+            except tk.TclError:
+                pass
+            self._focus_loss_job = None
+        self._set(focus=True)
+
+    def _on_focus_out(self, _event=None):
+        self._set(focus=False)
+        if self._popup is not None and self._focus_loss_job is None:
+            try:
+                self._focus_loss_job = self.after(30, self._check_focus_lost)
+            except tk.TclError:
+                self.close()
+
+    def _check_focus_lost(self):
+        self._focus_loss_job = None
+        pop = self._popup
+        if pop is None:
+            return
+        try:
+            foc = self.focus_displayof()
+            if foc is None:
+                self.close()
+                return
+            if foc is not self and foc is not self._list and foc.winfo_toplevel() is not pop:
+                self.close()
+        except tk.TclError:
+            self.close()
 
     def _on_configure(self, event):
         if event.width > 1 and event.width != self._cw:
@@ -123,20 +245,31 @@ class Select(tk.Canvas):
     def _on_press(self, _event=None):
         if self._state != 'normal':
             return 'break'
-        try:
-            self.focus_set()
-        except tk.TclError:
-            pass
         if self._popup is not None:
             self.close()
-        else:
+            return 'break'
+        Select.close_all(exclude=self)
+        self.open()
+        return 'break'
+
+    def _on_trigger_activate(self, _event=None):
+        if self._state == 'normal':
+            if self._popup is not None:
+                return self._list_enter()
+            Select.close_all(exclude=self)
             self.open()
         return 'break'
 
-    def _toggle_key(self, _event=None):
-        if self._state == 'normal':
-            self.close() if self._popup is not None else self.open()
-        return 'break'
+    def _on_trigger_escape(self, _event=None):
+        if self._popup is not None:
+            self.close()
+            return 'break'
+        return None
+
+    def _on_trigger_arrow(self, direction):
+        if self._popup is not None:
+            return self._list_key(direction)
+        return self._step_value(direction)
 
     def _step_value(self, direction):
         if self._state != 'normal' or not self.values or self._popup is not None:
@@ -148,31 +281,57 @@ class Select(tk.Canvas):
         return 'break'
 
     # -- painting
-    def _draw(self):
+    def _draw(self, force=False):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = _surface(theme, self.surface)
-            super().configure(bg=surface)
             width, height = max(self._cw, 8), max(self._ch, 8)
             opened = self._popup is not None
             disabled = self._state != 'normal'
+            current = self.variable.get()
+            sig = (width, height, opened, disabled, self._hover, self._focus, current, self.placeholder, self.icon, surface, theme.mode)
+            if not force and sig == self._draw_sig:
+                return
+            self._draw_sig = sig
+            super().configure(bg=surface)
             fill = p['FIELD'] if not (self._hover and not disabled) else p['CARD_HI']
             border = p['ACCENT'] if (self._focus or opened) and not disabled else (p['BORDER_HI'] if self._hover and not disabled else p['BORDER'])
-            draw_round(self, theme, width, height, theme.px(8), fill, border, surface)
-            ink = p['TEXT3'] if disabled else p['TEXT']
-            x = theme.px(12)
-            if self.icon:
-                icons.draw(self, self.icon, x + theme.px(8), height / 2.0, theme.px(16), p['TEXT2'], surface=fill)
-                x += theme.px(24)
-            current = self.variable.get()
-            shown = current if current else self.placeholder
-            colour = ink if current else p['TEXT3']
-            room = width - x - theme.px(34)
-            self.create_text(x, height / 2.0, text=clip_text(theme, shown, 'body', room), anchor='w', fill=colour, font=theme.font('body'))
-            icons.draw(self, 'chevron_up' if opened else 'chevron', width - theme.px(18), height / 2.0, theme.px(14), p['ACCENT'] if opened else (p['TEXT3'] if disabled else p['TEXT2']), surface=fill)
+            swap_begin(self)
+            try:
+                draw_round(self, theme, width, height, theme.px(8), fill, border, surface)
+                ink = p['TEXT3'] if disabled else p['TEXT']
+                x = theme.px(12)
+                if self.icon:
+                    icons.draw(self, self.icon, x + theme.px(8), height / 2.0, theme.px(16), p['TEXT2'], surface=fill)
+                    x += theme.px(24)
+                shown = current if current else self.placeholder
+                colour = ink if current else p['TEXT3']
+                room = width - x - theme.px(34)
+                self.create_text(x, height / 2.0, text=clip_text(theme, shown, 'body', room), anchor='w', fill=colour, font=theme.font('body'))
+                icons.draw(self, 'chevron_up' if opened else 'chevron', width - theme.px(18), height / 2.0, theme.px(14), p['ACCENT'] if opened else (p['TEXT3'] if disabled else p['TEXT2']), surface=fill)
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
+
+    def _safe_popup_bounds(self, host):
+        theme = self.theme
+        wx0, wy0, wx1, wy1 = workarea_for(host)
+        safe_l, safe_t, safe_r, safe_b = wx0 + theme.px(4), wy0 + theme.px(4), wx1 - theme.px(4), wy1 - theme.px(4)
+        try:
+            hx, hy = int(host.winfo_rootx()), int(host.winfo_rooty())
+            hw, hh = int(host.winfo_width()), int(host.winfo_height())
+            if hw >= theme.px(160) and hh >= theme.px(140):
+                margin = theme.px(6)
+                il = max(safe_l, hx + margin)
+                it = max(safe_t, hy + margin)
+                ir = min(safe_r, hx + hw - margin)
+                ib = min(safe_b, hy + hh - margin)
+                if ir - il >= theme.px(120) and ib - it >= theme.px(80):
+                    return il, it, ir, ib
+        except tk.TclError:
+            pass
+        return safe_l, safe_t, safe_r, safe_b
 
     # -- popup
     def open(self):
@@ -180,21 +339,76 @@ class Select(tk.Canvas):
             return
         theme = self.theme
         try:
+            self.update_idletasks()
             host = self.winfo_toplevel()
+            prev_grab = None
+            try:
+                cur_grab = host.grab_current()
+                if cur_grab is host:
+                    prev_grab = host
+            except tk.TclError:
+                pass
             top = tk.Toplevel(host)
             top._no_round = True
             top.withdraw()
             top.overrideredirect(True)
+            try:
+                top.transient(host)
+            except tk.TclError:
+                pass
             theme.bind(top, bg='BORDER_HI')
             rows = len(self.values)
             row_h, pad = theme.px(self.ROW), theme.px(4)
-            visible = min(rows, self.max_rows)
-            width = max(self.winfo_width(), self._cw, theme.px(120))
+            safe_l, safe_t, safe_r, safe_b = self._safe_popup_bounds(host)
+            tx, ty = int(self.winfo_rootx()), int(self.winfo_rooty())
+            tw = max(int(self.winfo_width()), self._cw, theme.px(120))
+            th = max(int(self.winfo_height()), self._ch)
+            gap = theme.px(4)
+            space_below = safe_b - (ty + th + gap)
+            space_above = (ty - gap) - safe_t
+            want_rows = min(rows, self.max_rows)
+            want_h = want_rows * row_h + pad * 2
+            min_h = row_h + pad * 2
+            if self.direction == 'up':
+                if space_above >= min_h or space_above >= space_below:
+                    upward = True
+                    visible = max(1, min(want_rows, int(max(0, space_above - pad * 2) // row_h))) if space_above >= min_h else 1
+                else:
+                    upward = False
+                    visible = max(1, min(want_rows, int(max(0, space_below - pad * 2) // row_h)))
+            elif self.direction == 'down':
+                if space_below >= min_h or space_below >= space_above:
+                    upward = False
+                    visible = max(1, min(want_rows, int(max(0, space_below - pad * 2) // row_h))) if space_below >= min_h else 1
+                else:
+                    upward = True
+                    visible = max(1, min(want_rows, int(max(0, space_above - pad * 2) // row_h)))
+            elif space_below >= want_h:
+                upward = False
+                visible = want_rows
+            elif space_above >= want_h:
+                upward = True
+                visible = want_rows
+            else:
+                in_lower_half = (ty + th / 2.0) >= (safe_t + safe_b) / 2.0
+                upward = (space_above > space_below) or (space_above == space_below and in_lower_half)
+                avail = max(row_h + pad * 2, space_above if upward else space_below)
+                visible = max(1, min(rows, self.max_rows, int((avail - pad * 2) // row_h)))
+            width = min(tw, max(theme.px(100), safe_r - safe_l))
             height = visible * row_h + pad * 2
-            canvas = tk.Canvas(top, width=width - 2, height=height - 2, bd=0, highlightthickness=0, takefocus=1)
+            x = max(safe_l, min(tx, safe_r - width))
+            y = (ty - gap - height) if upward else (ty + th + gap)
+            y = max(safe_t, min(y, safe_b - height))
+
+            canvas = tk.Canvas(top, width=width - 2, height=height - 2, bd=0, highlightthickness=0)
             theme.bind(canvas, bg='CARD')
             canvas.pack(padx=1, pady=1)
+            Select.close_all(exclude=self)
+            Select._OPEN = self
             self._popup, self._list = top, canvas
+            self._visible_count = visible
+            self._open_upward = upward
+            self._prev_grab = prev_grab
             self._offset = 0
             current = self.variable.get()
             self._hot = self.values.index(current) if current in self.values else -1
@@ -206,63 +420,132 @@ class Select(tk.Canvas):
             canvas.bind('<MouseWheel>', self._list_wheel, add='+')
             canvas.bind('<Button-4>', lambda e: self._list_wheel(e, 1), add='+')
             canvas.bind('<Button-5>', lambda e: self._list_wheel(e, -1), add='+')
-            canvas.bind('<Up>', lambda e: self._list_key(-1), add='+')
-            canvas.bind('<Down>', lambda e: self._list_key(1), add='+')
-            canvas.bind('<Home>', lambda e: self._list_key(-10 ** 6), add='+')
-            canvas.bind('<End>', lambda e: self._list_key(10 ** 6), add='+')
-            canvas.bind('<Return>', self._list_enter, add='+')
-            canvas.bind('<space>', self._list_enter, add='+')
             canvas.bind('<Escape>', lambda e: (self.close(), 'break')[1], add='+')
-            screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
-            x = max(8, min(self.winfo_rootx(), screen_w - width - 8))
-            y = self.winfo_rooty() + self.winfo_height() + theme.px(4)
-            if y + height > screen_h - theme.px(48):
-                y = max(8, self.winfo_rooty() - height - theme.px(4))
+            if prev_grab is not None:
+                top.bind('<ButtonPress-1>', self._on_grab_press, add='+')
             top.geometry('%dx%d+%d+%d' % (width, height, x, y))
             self._outside = host.bind('<ButtonPress-1>', self._on_outside, add='+')
             self._moved = host.bind('<Configure>', self._on_host_moved, add='+')
+            self._esc_bind = host.bind('<Escape>', lambda e: self.close(), add='+')
+            self._unmap_bind = host.bind('<Unmap>', lambda e: self.close() if getattr(e, 'widget', None) is host else None, add='+')
+            self._deact_bind = host.bind('<Deactivate>', self._on_host_deactivate, add='+')
             self._host = host
             self._draw_list()
+            animate = hasattr(theme, 'animations_enabled') and theme.animations_enabled()
+            if animate:
+                try:
+                    top.attributes('-alpha', 0.15)
+                except tk.TclError:
+                    animate = False
             top.deiconify()
             try:
                 top.lift()
-                canvas.focus_force()
+                if prev_grab is not None:
+                    top.grab_set()
+                if self.winfo_ismapped():
+                    self.focus_set()
             except tk.TclError:
                 pass
             self._draw()
+            if animate:
+                self._animate_open(top, time.monotonic())
+        except tk.TclError:
+            self.close()
+
+    def _animate_open(self, popup, started):
+        self._anim_job = None
+        if self._popup is not popup:
+            return
+        progress = (time.monotonic() - started) / 0.18
+        try:
+            alpha = 1.0 if progress >= 1.0 else min(1.0, 0.15 + 0.85 * ease_out(progress))
+            popup.attributes('-alpha', alpha)
+            if progress < 1.0:
+                self._anim_job = self.after(14, lambda p=popup, s=started: self._animate_open(p, s))
+        except tk.TclError:
+            pass
+
+    def _on_grab_press(self, event=None):
+        pop = self._popup
+        if pop is None or event is None:
+            return None
+        try:
+            rx, ry = int(pop.winfo_rootx()), int(pop.winfo_rooty())
+            rw, rh = int(pop.winfo_width()), int(pop.winfo_height())
+            if rx <= int(event.x_root) <= rx + rw and ry <= int(event.y_root) <= ry + rh:
+                return None
+        except (tk.TclError, TypeError, ValueError):
+            pass
+        self.close()
+        return 'break'
+
+    def _on_host_deactivate(self, _event=None):
+        pop = self._popup
+        if pop is None:
+            return
+        try:
+            if getattr(self, '_focus_loss_job', None) is None:
+                self._focus_loss_job = self.after(30, self._check_focus_lost)
         except tk.TclError:
             self.close()
 
     def close(self):
+        if getattr(self, '_anim_job', None) is not None:
+            try:
+                self.after_cancel(self._anim_job)
+            except tk.TclError:
+                pass
+            self._anim_job = None
+        if self._focus_loss_job is not None:
+            try:
+                self.after_cancel(self._focus_loss_job)
+            except tk.TclError:
+                pass
+            self._focus_loss_job = None
+        if Select._OPEN is self:
+            Select._OPEN = None
         popup, self._popup, self._list = self._popup, None, None
+        self._visible_count = 0
+        prev_grab, self._prev_grab = self._prev_grab, None
         host = getattr(self, '_host', None)
-        for sequence, funcid in (('<ButtonPress-1>', self._outside), ('<Configure>', self._moved)):
+        for sequence, attr in (('<ButtonPress-1>', '_outside'), ('<Configure>', '_moved'), ('<Escape>', '_esc_bind'), ('<Unmap>', '_unmap_bind'), ('<Deactivate>', '_deact_bind')):
+            funcid = getattr(self, attr, None)
             if host is not None and funcid:
                 try:
                     host.unbind(sequence, funcid)
                 except tk.TclError:
                     pass
-        self._outside = self._moved = None
+            setattr(self, attr, None)
         if popup is not None:
+            try:
+                popup.grab_release()
+            except tk.TclError:
+                pass
             try:
                 popup.destroy()
             except tk.TclError:
                 pass
-            try:
-                self.focus_set()
-            except tk.TclError:
-                pass
+            if prev_grab is not None:
+                try:
+                    if prev_grab.winfo_exists():
+                        prev_grab.grab_set()
+                except tk.TclError:
+                    pass
             self._draw()
 
     def _on_outside(self, event):
-        if getattr(event, 'widget', None) is not self:
-            self.close()
+        w = getattr(event, 'widget', None)
+        if w is self or w is self._list or w is self._popup:
+            return
+        self.close()
 
     def _on_host_moved(self, event):
         if getattr(event, 'widget', None) is getattr(self, '_host', None):
             self.close()
 
     def _visible_rows(self):
+        if self._visible_count > 0:
+            return min(len(self.values), self._visible_count)
         return min(len(self.values), self.max_rows)
 
     def _row_at(self, y):
@@ -324,34 +607,44 @@ class Select(tk.Canvas):
         if canvas is None:
             return
         try:
-            canvas.delete('all')
             theme, p = self.theme, self.theme.p
             row_h, pad = theme.px(self.ROW), theme.px(4)
             width = int(canvas.cget('width')) if str(canvas.cget('width')).isdigit() else self._cw
             visible = self._visible_rows()
             current = self.variable.get()
-            for slot in range(visible):
-                index = self._offset + slot
-                if index >= len(self.values):
-                    break
-                value = self.values[index]
-                top = pad + slot * row_h
-                if index == self._hot:
-                    draw_round(canvas, theme, width - pad * 2, row_h - 2, theme.px(6), p['CARD_HI'], None, p['CARD'], tag='hot')
-                    canvas.move('hot', pad, top)
-                    canvas.dtag('hot', 'hot')
-                selected = value == current
-                ink = p['ACCENT'] if selected else p['TEXT']
-                canvas.create_text(theme.px(14), top + row_h / 2.0 - 1, text=clip_text(theme, value, 'body', width - theme.px(54)), anchor='w', fill=ink, font=theme.font('body_b' if selected else 'body'))
-                if selected:
-                    icons.draw(canvas, 'check', width - theme.px(22), top + row_h / 2.0 - 1, theme.px(14), p['ACCENT'], surface=p['CARD'])
-            total = len(self.values)
-            if total > visible:
-                height = visible * row_h + pad * 2
-                thumb = max(theme.px(24), height * visible / total)
-                y = (height - thumb) * (self._offset / max(1, total - visible))
-                draw_round(canvas, theme, theme.px(4), int(thumb), theme.px(2), p['BORDER_HI'], None, p['CARD'], tag='thumb')
-                canvas.move('thumb', width - theme.px(7), y)
+            swap_begin(canvas)
+            try:
+                for slot in range(visible):
+                    index = self._offset + slot
+                    if index >= len(self.values):
+                        break
+                    value = self.values[index]
+                    top = pad + slot * row_h
+                    selected = value == current
+                    row_surface = p['CARD']
+                    if index == self._hot:
+                        row_surface = p['CARD_HI']
+                        draw_round(canvas, theme, width - pad * 2, row_h - 2, theme.px(6), row_surface, p['BORDER_HI'], p['CARD'], tag='hot')
+                        canvas.move('hot', pad, top)
+                        canvas.dtag('hot', 'hot')
+                    elif selected:
+                        row_surface = p['ACCENT_SOFT']
+                        draw_round(canvas, theme, width - pad * 2, row_h - 2, theme.px(6), row_surface, T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.45), p['CARD'], tag='sel')
+                        canvas.move('sel', pad, top)
+                        canvas.dtag('sel', 'sel')
+                    ink = p['ACCENT'] if selected else p['TEXT']
+                    canvas.create_text(theme.px(14), top + row_h / 2.0 - 1, text=clip_text(theme, value, 'body', width - theme.px(54)), anchor='w', fill=ink, font=theme.font('body_b' if selected else 'body'))
+                    if selected:
+                        icons.draw(canvas, 'check', width - theme.px(22), top + row_h / 2.0 - 1, theme.px(14), p['ACCENT'], surface=row_surface)
+                total = len(self.values)
+                if total > visible:
+                    height = visible * row_h + pad * 2
+                    thumb = max(theme.px(24), height * visible / total)
+                    y = (height - thumb) * (self._offset / max(1, total - visible))
+                    draw_round(canvas, theme, theme.px(4), int(thumb), theme.px(2), p['SCROLL'], None, p['CARD'], tag='thumb')
+                    canvas.move('thumb', width - theme.px(7), y)
+            finally:
+                swap_end(canvas)
         except tk.TclError:
             pass
 
@@ -399,7 +692,7 @@ class _Spin(tk.Canvas):
             size = theme.px(10)
             half = size * 0.5
             for which, cy in (('up', height * 0.30), ('down', height * 0.70)):
-                colour = p['TEXT'] if self._hot == which else p['TEXT3']
+                colour = p['TEXT'] if self._hot == which else p['TEXT2']
                 cx = width / 2.0
                 lean = half * 0.45 if which == 'up' else -half * 0.45
                 self.create_line(cx - half, cy + lean, cx, cy - lean, cx + half, cy + lean, fill=colour, width=max(1, theme.px(1.6)), capstyle='round', joinstyle='round')
@@ -422,7 +715,7 @@ class NumberField(tk.Frame):
         theme.register(self)
         self.text = tk.StringVar(value=self._format(self._current()))
         self.entry = tk.Entry(self, textvariable=self.text, width=width, bd=0, relief='flat', highlightthickness=0, justify=justify, font=theme.font('body'))
-        theme.bind(self.entry, bg='FIELD', fg='TEXT', insertbackground='TEXT', disabledbackground='FIELD', disabledforeground='TEXT3', selectbackground='ACCENT', selectforeground='ACCENT_TEXT')
+        theme.bind(self.entry, bg='FIELD', fg='TEXT', insertbackground='TEXT', disabledbackground='DISABLED_BG', disabledforeground='DISABLED_FG', selectbackground='ACCENT', selectforeground='ACCENT_TEXT')
         self.entry.pack(side='left', fill='x', expand=True, padx=(theme.px(6), 0), pady=theme.px(6))
         self.spin = _Spin(self, theme, lambda: self.step(1), lambda: self.step(-1))
         self.spin.pack(side='right', fill='y', padx=(0, theme.px(2)), pady=theme.px(2))
@@ -708,10 +1001,13 @@ class Pill(tk.Canvas):
         changed = False
         for key in ('text', 'fg', 'bg', 'dot', 'border'):
             if key in options:
-                setattr(self, key, options.pop(key))
-                changed = True
+                val = options.pop(key)
+                if getattr(self, key) != val:
+                    setattr(self, key, val)
+                    changed = True
         if options:
             super().configure(**options)
+            changed = True
         if changed:
             self._resize()
             self._draw()
@@ -723,24 +1019,31 @@ class Pill(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = _surface(theme, self.surface)
             super().configure(bg=surface)
             fill, ink = _surface(theme, self.bg), _surface(theme, self.fg)
             outline = _surface(theme, self.border) if self.border else None
             width, height = int(self.cget('width')), theme.px(22)
-            draw_round(self, theme, width, height, height // 2, fill, outline, surface)
-            x = theme.px(10)
-            if self.dot:
-                photo = theme.circle(theme.px(6), ink)
-                if photo is not None:
-                    self.create_image(x, height / 2.0 - theme.px(3), image=photo, anchor='nw')
-                    self._dot_photo = photo
-                else:
-                    self.create_oval(x, height / 2.0 - theme.px(3), x + theme.px(6), height / 2.0 + theme.px(3), fill=ink, outline='')
-                x += theme.px(12)
-            self.create_text(x, height / 2.0, text=self.text, anchor='w', fill=ink, font=theme.font(self.role))
+            sig = (width, height, self.text, fill, ink, outline, self.dot, surface, theme.mode)
+            if sig == getattr(self, '_draw_sig', None):
+                return
+            self._draw_sig = sig
+            swap_begin(self)
+            try:
+                draw_round(self, theme, width, height, height // 2, fill, outline, surface)
+                x = theme.px(10)
+                if self.dot:
+                    photo = theme.circle(theme.px(6), ink)
+                    if photo is not None:
+                        self.create_image(x, height / 2.0 - theme.px(3), image=photo, anchor='nw')
+                        self._dot_photo = photo
+                    else:
+                        self.create_oval(x, height / 2.0 - theme.px(3), x + theme.px(6), height / 2.0 + theme.px(3), fill=ink, outline='')
+                    x += theme.px(12)
+                self.create_text(x, height / 2.0, text=self.text, anchor='w', fill=ink, font=theme.font(self.role))
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -887,6 +1190,9 @@ class ListButton(tk.Canvas):
         self._draw()
 
     def _click(self, event):
+        if self.theme.was_drag_scrolled():
+            return
+        self.theme.notify_interaction(self)
         if 0 <= event.x <= self._cw and 0 <= event.y <= self._ch and self.command:
             self.command()
 
@@ -909,35 +1215,42 @@ class ListButton(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = _surface(theme, self.surface)
-            super().configure(bg=surface)
             width, height = max(self._cw, 40), max(self._ch, 20)
             hot = self._hover or self._focus
-            row_fill = (p['CARD_HI'] if self.surface in ('CARD', 'CARD_SUB') else p['FIELD']) if hot else surface
-            if hot:
-                draw_round(self, theme, width, height, theme.px(8), row_fill, p['ACCENT'] if self._focus else p['BORDER'], surface)
-            x = theme.px(10)
-            if self.dot:
-                photo = theme.circle(theme.px(14), self.dot, ring=p['BORDER_HI'], ring_width=1)
-                if photo is not None:
-                    self.create_image(x, height / 2.0 - theme.px(7), image=photo, anchor='nw')
-                    self._dot_photo = photo
-                else:
-                    self.create_oval(x, height / 2.0 - theme.px(7), x + theme.px(14), height / 2.0 + theme.px(7), fill=self.dot, outline=p['BORDER_HI'])
-                x += theme.px(24)
-            elif self.icon:
-                icons.draw(self, self.icon, x + theme.px(8), height / 2.0, theme.px(16), p[self.icon_fg] if self.icon_fg in p else self.icon_fg, surface=row_fill)
-                x += theme.px(26)
-            right = width - theme.px(10)
-            if hot:
-                icons.draw(self, 'arrow_right', right - theme.px(6), height / 2.0, theme.px(13), p['ACCENT'], surface=row_fill)
-                right -= theme.px(20)
-            if self.detail:
-                self.create_text(right, height / 2.0, text=self.detail, anchor='e', fill=p['TEXT3'], font=theme.font('small'))
-                right -= theme.measure(self.detail, 'small') + theme.px(10)
-            self.create_text(x, height / 2.0, text=clip_text(theme, self.text, 'body', max(20, right - x)), anchor='w', fill=p['TEXT'], font=theme.font('body_b' if hot else 'body'))
+            sig = (width, height, hot, self._focus, self.text, self.detail, self.icon, self.dot, surface, theme.mode)
+            if sig == getattr(self, '_draw_sig', None):
+                return
+            self._draw_sig = sig
+            super().configure(bg=surface)
+            swap_begin(self)
+            try:
+                row_fill = (p['CARD_HI'] if self.surface in ('CARD', 'CARD_SUB') else p['FIELD']) if hot else surface
+                if hot:
+                    draw_round(self, theme, width, height, theme.px(8), row_fill, p['ACCENT'] if self._focus else p['BORDER'], surface)
+                x = theme.px(10)
+                if self.dot:
+                    photo = theme.circle(theme.px(14), self.dot, ring=p['BORDER_HI'], ring_width=1)
+                    if photo is not None:
+                        self.create_image(x, height / 2.0 - theme.px(7), image=photo, anchor='nw')
+                        self._dot_photo = photo
+                    else:
+                        self.create_oval(x, height / 2.0 - theme.px(7), x + theme.px(14), height / 2.0 + theme.px(7), fill=self.dot, outline=p['BORDER_HI'])
+                    x += theme.px(24)
+                elif self.icon:
+                    icons.draw(self, self.icon, x + theme.px(8), height / 2.0, theme.px(16), p[self.icon_fg] if self.icon_fg in p else self.icon_fg, surface=row_fill)
+                    x += theme.px(26)
+                right = width - theme.px(10)
+                if hot:
+                    icons.draw(self, 'arrow_right', right - theme.px(6), height / 2.0, theme.px(13), p['ACCENT'], surface=row_fill)
+                    right -= theme.px(20)
+                if self.detail:
+                    self.create_text(right, height / 2.0, text=self.detail, anchor='e', fill=p['TEXT3'], font=theme.font('small'))
+                    right -= theme.measure(self.detail, 'small') + theme.px(10)
+                self.create_text(x, height / 2.0, text=clip_text(theme, self.text, 'body', max(20, right - x)), anchor='w', fill=p['TEXT'], font=theme.font('body_b' if hot else 'body'))
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 

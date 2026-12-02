@@ -21,7 +21,21 @@ import icons
 import theme as T
 
 __all__ = ['Theme', 'RButton', 'Toggle', 'Slider', 'Segmented', 'Field', 'Card', 'ScrollArea', 'SlimScrollbar',
-           'Tooltip', 'Dialog', 'label', 'frame', 'separator', 'draw_round', 'icon_canvas', 'autowrap', 'ease_out', 'ease_out_expo']
+           'Tooltip', 'Dialog', 'label', 'frame', 'separator', 'draw_round', 'swap_begin', 'swap_end', 'icon_canvas', 'autowrap', 'ease_out', 'ease_out_expo', 'workarea_for', 'os_reduced_motion']
+
+
+def os_reduced_motion():
+    """Return True if Windows user accessibility settings disable UI client-area animations."""
+    if os.name == 'nt':
+        try:
+            import ctypes
+            from ctypes import wintypes
+            enabled = wintypes.BOOL(1)
+            if ctypes.WinDLL('user32', use_last_error=True).SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+                return not bool(enabled.value)
+        except Exception:
+            pass
+    return False
 
 
 def ease_out(progress):
@@ -56,11 +70,18 @@ class Theme:
         self._bound = weakref.WeakKeyDictionary()
         self._live = weakref.WeakSet()
         self._listeners = []
+        self._interact_hooks = []
+        self._popup_dismiss_fn = None
+        self._anim_enabled_fn = None
+        self._drag_suppressed_fn = None
+        self._popup_guard_bound = False
+        self._active_tip = None
         self._fonts = {}
         self._corner_cache = {}
         self._circle_cache = {}
         self.antialias = ImageTk is not None
         self.atmosphere = None      # ui_atmosphere.Atmosphere (dark-theme gradient field), set by the shell
+        self._attach_popup_guard(root)
 
     # -- geometry / type
     def px(self, value):
@@ -88,6 +109,7 @@ class Theme:
         """Apply {option: token} now and again after every theme switch."""
         self._bound.setdefault(widget, {}).update(options)
         self._apply_one(widget, options)
+        self._attach_popup_guard(widget)
         bg_tok = options.get('bg')
         if self.atmosphere is not None and bg_tok in ('BG', 'SIDEBAR'):
             widget._atmo_token = bg_tok
@@ -103,11 +125,81 @@ class Theme:
     def register(self, widget):
         """Custom widgets implement restyle() and are redrawn on every switch."""
         self._live.add(widget)
+        self._attach_popup_guard(widget)
+
+    def set_popup_dismiss(self, callback):
+        self._popup_dismiss_fn = callback
+
+    def set_animations_enabled(self, callback):
+        self._anim_enabled_fn = callback
+
+    def animations_enabled(self):
+        if os_reduced_motion():
+            return False
+        fn = getattr(self, '_anim_enabled_fn', None)
+        return True if fn is None else bool(fn())
+
+    def set_drag_suppressed(self, callback):
+        self._drag_suppressed_fn = callback
+
+    def was_drag_scrolled(self):
+        fn = getattr(self, '_drag_suppressed_fn', None)
+        return False if fn is None else bool(fn())
+
+    def _attach_popup_guard(self, widget):
+        if widget is None:
+            return
+        try:
+            if not self._popup_guard_bound and self.root is not None:
+                self.root.bind_class('G6PopupGuard', '<ButtonPress-1>', self._on_guard_press, add='+')
+                self._popup_guard_bound = True
+            tags = widget.bindtags()
+            if 'G6PopupGuard' not in tags:
+                widget.bindtags(('G6PopupGuard',) + tags)
+        except tk.TclError:
+            pass
+
+    def _on_guard_press(self, event=None):
+        tip = getattr(self, '_active_tip', None)
+        if tip is not None:
+            try:
+                tip._hide()
+            except Exception:
+                pass
+        fn = getattr(self, '_popup_dismiss_fn', None)
+        if fn is not None:
+            try:
+                fn(getattr(event, 'widget', None), event)
+            except Exception:
+                pass
+
+    def on_interaction(self, callback):
+        if callback not in self._interact_hooks:
+            self._interact_hooks.append(callback)
+
+    def notify_interaction(self, widget=None):
+        tip = getattr(self, '_active_tip', None)
+        if tip is not None:
+            try:
+                tip._hide()
+            except Exception:
+                pass
+        for cb in list(self._interact_hooks):
+            try:
+                cb(widget)
+            except Exception:
+                pass
 
     def on_change(self, callback):
         self._listeners.append(callback)
 
     def apply(self, mode):
+        dismiss = getattr(self, '_popup_dismiss', None)
+        if dismiss is not None:
+            try:
+                dismiss()
+            except Exception:
+                pass
         self.mode = mode if mode in T.PALETTES else 'dark'
         self.p = T.palette(self.mode)
         self._corner_cache.clear()
@@ -203,6 +295,9 @@ class Theme:
         try:
             for cid, ph in zip(corner_ids, photos):
                 canvas.itemconfigure(cid, image=ph)
+            imgs = getattr(canvas, '_kit_images_by_tag', None)
+            if isinstance(imgs, dict):
+                imgs['shape'] = photos
             canvas._kit_images = photos
             canvas._round_spec = (w, h, radius, fill, outline, new_bgs, corner_ids)
         except tk.TclError:
@@ -265,9 +360,73 @@ def draw_round(canvas, theme, width, height, radius, fill, outline=None, bg=None
     corner_ids = []
     for photo, x, y in ((photos[0], 0, 0), (photos[1], width - radius, 0), (photos[2], 0, height - radius), (photos[3], width - radius, height - radius)):
         corner_ids.append(canvas.create_image(x, y, image=photo, anchor='nw', tags=tags))
-    canvas._kit_images = photos          # keep the images alive for as long as the canvas draws them
+    imgs = getattr(canvas, '_kit_images_by_tag', None)
+    if not isinstance(imgs, dict):
+        imgs = {}
+        canvas._kit_images_by_tag = imgs
+    imgs[tag] = photos                   # keep per-tag corner images alive across multi-shape redraws
     if tag == 'shape':
         canvas._round_spec = (width, height, radius, fill, outline, surf_bgs, tuple(corner_ids))
+
+
+def workarea_for(widget, fallback_margin=44):
+    """Return usable screen workarea (left, top, right, bottom) on `widget`'s current monitor."""
+    try:
+        sw, sh = int(widget.winfo_screenwidth()), int(widget.winfo_screenheight())
+    except tk.TclError:
+        sw, sh = 1920, 1080
+    if os.name == 'nt':
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [
+                    ('cbSize', wintypes.DWORD),
+                    ('rcMonitor', wintypes.RECT),
+                    ('rcWork', wintypes.RECT),
+                    ('dwFlags', wintypes.DWORD),
+                ]
+
+            user32 = ctypes.WinDLL('user32', use_last_error=True)
+            hwnd = wintypes.HWND(widget.winfo_id())
+            mon = user32.MonitorFromWindow(hwnd, 2)
+            if mon:
+                mi = MONITORINFO()
+                mi.cbSize = ctypes.sizeof(MONITORINFO)
+                if user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+                    rc = mi.rcWork
+                    if rc.right > rc.left and rc.bottom > rc.top:
+                        return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+        except Exception:
+            pass
+    return (0, 0, sw, max(120, sh - int(fallback_margin)))
+
+
+def swap_begin(canvas, scope='all', old_tag='_old', clear_tags=('shape', 'abar', 'bar', 'indicator', 'sh', 'thumb', 'bg')):
+    """Mark existing canvas items with `old_tag` and strip active layout tags so replacements draw on top cleanly."""
+    try:
+        items = canvas.find_all() if scope == 'all' else canvas.find_withtag(scope)
+        for item in items:
+            canvas.addtag_withtag(old_tag, item)
+            if scope != 'all':
+                canvas.dtag(item, scope)
+            for tag in clear_tags:
+                canvas.dtag(item, tag)
+            for tag in canvas.gettags(item):
+                if tag.startswith('b_'):
+                    canvas.dtag(item, tag)
+        return bool(items)
+    except tk.TclError:
+        return False
+
+
+def swap_end(canvas, old_tag='_old'):
+    """Remove superseded canvas items after replacement shapes/images have been created."""
+    try:
+        canvas.delete(old_tag)
+    except tk.TclError:
+        pass
 
 
 # --------------------------------------------------------------------------------------- factories
@@ -293,8 +452,20 @@ def autowrap(widget, margin=0, minimum=120):
     """Keep a wrapping label's wraplength in step with its own width."""
     def update(event):
         try:
-            widget.configure(wraplength=max(minimum, event.width - margin))
-        except tk.TclError:
+            target = max(minimum, int(event.width) - margin)
+            if int(float(widget.cget('wraplength') or 0)) == target:
+                return
+            old_h = widget.winfo_reqheight()
+            widget.configure(wraplength=target)
+            if widget.winfo_reqheight() != old_h:
+                cur = widget.master
+                while cur is not None:
+                    relayout = getattr(cur, 'relayout', None)
+                    if callable(relayout) and getattr(cur, 'flow', False):
+                        relayout()
+                        break
+                    cur = getattr(cur, 'master', None)
+        except (tk.TclError, ValueError):
             pass
     widget.bind('<Configure>', update, add='+')
     return widget
@@ -327,6 +498,7 @@ class RButton(tk.Canvas):
         self.size, self.surface, self.selected = size, surface, bool(selected)
         self._state = state
         self._hover = self._pressed = self._focus = False
+        self._draw_sig = None
         self._fixed_width = width
         height = theme.px(self.HEIGHTS.get(size, 36))
         super().__init__(parent, width=self._wanted_width(), height=height, bd=0, highlightthickness=0, takefocus=1, cursor='hand2' if state == 'normal' else '')
@@ -364,13 +536,17 @@ class RButton(tk.Canvas):
         changed = resize = False
         for key in ('text', 'command', 'icon', 'kind', 'selected'):
             if key in options:
-                setattr(self, key, options.pop(key))
-                changed = True
-                resize = resize or key in ('text', 'icon', 'kind')
+                val = options.pop(key)
+                if getattr(self, key) != val:
+                    setattr(self, key, val)
+                    changed = True
+                    resize = resize or key in ('text', 'icon', 'kind')
         if 'state' in options:
-            self._state = options.pop('state')
-            super().configure(cursor='hand2' if self._state == 'normal' else '')
-            changed = True
+            st = options.pop('state')
+            if st != self._state:
+                self._state = st
+                super().configure(cursor='hand2' if self._state == 'normal' else '')
+                changed = True
         if options:
             super().configure(**options)
         if resize:
@@ -395,18 +571,21 @@ class RButton(tk.Canvas):
             return self.command()
 
     def restyle(self):
-        self._draw()
+        self._draw(force=True)
 
     # -- events
     def _on_enter(self, _event=None):
-        self._hover = True
-        self._draw()
+        if not self._hover:
+            self._hover = True
+            self._draw()
 
     def _on_leave(self, _event=None):
-        self._hover = self._pressed = False
-        self._draw()
+        if self._hover or self._pressed:
+            self._hover = self._pressed = False
+            self._draw()
 
     def _on_press(self, _event=None):
+        self.theme.notify_interaction(self)
         if self._state == 'normal':
             self._pressed = True
             self._draw()
@@ -442,8 +621,8 @@ class RButton(tk.Canvas):
         surface = p[self.surface] if self.surface in p else self.surface
         if self._state != 'normal':
             if kind in ('ghost', 'icon'):
-                return surface, None, p['TEXT3']
-            return p['FIELD'], p['BORDER'], p['TEXT3']
+                return surface, None, p['DISABLED_FG']
+            return p['DISABLED_BG'], p['DISABLED_BORDER'], p['DISABLED_FG']
         hot, down = self._hover, self._pressed
         if kind == 'primary':
             fill = p['ACCENT_LOW'] if down else (p['ACCENT_HI'] if hot else p['ACCENT'])
@@ -451,7 +630,7 @@ class RButton(tk.Canvas):
             return fill, border, p['ACCENT_TEXT']
         if kind == 'danger':
             base = p['ERROR_SOFT']
-            return (T.mix(base, p['ERROR'], 0.30 if down else 0.18) if hot or down else base), T.mix(base, p['ERROR'], 0.55 if hot else 0.38), p['ERROR']
+            return (T.mix(base, p['ERROR'], 0.30 if down else 0.18) if hot or down else base), T.mix(base, p['ERROR'], 0.55 if hot else 0.42), p['ERROR']
         if kind == 'chip':
             if self.selected:
                 fill = T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.14 if hot else 0.0)
@@ -460,47 +639,54 @@ class RButton(tk.Canvas):
         if kind == 'subtle':
             return (p['CARD_HI'] if down else p['FIELD'] if hot else p['CARD_SUB']), (p['BORDER_HI'] if hot else p['BORDER']), (p['TEXT'] if hot else p['TEXT2'])
         if kind in ('ghost', 'icon'):
-            return (p['CARD_HI'] if down else p['FIELD'] if hot else surface), (p['BORDER'] if hot else None), (p['TEXT'] if hot else p['TEXT2'])
+            return (p['CARD_HI'] if down else p['FIELD'] if hot else surface), (p['BORDER_HI'] if hot else None), (p['TEXT'] if hot else p['TEXT2'])
         return (p['CARD_HI'] if hot or down else p['FIELD']), (p['BORDER_HI'] if hot else p['BORDER']), p['TEXT']
 
-    def _draw(self):
+    def _draw(self, force=False):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             width, height = max(self._cw, 4), max(self._ch, 4)
             fill, border, ink = self._colours()
             if self._focus and self._state == 'normal':
                 border = p['ACCENT']
             surface = p[self.surface] if self.surface in p else self.surface
-            super().configure(bg=surface)
             radius = theme.px(9 if self.kind != 'chip' else 10)
             atmo = theme.atmosphere
             surf_low = str(surface).lower()
             is_bg = surf_low in (str(p['BG']).lower(), str(p['SIDEBAR']).lower())
+            atmo_sig = atmo.signature(self) if (atmo is not None and atmo.enabled and is_bg and str(fill).lower() == surf_low) else None
+            sig = (width, height, self.kind, self.text, self.icon, self.selected, self._state, self._hover, self._pressed, self._focus, surface, theme.mode, atmo_sig)
+            if not force and sig == self._draw_sig:
+                return
+            self._draw_sig = sig
+            super().configure(bg=surface)
             crop = (atmo.crop_for(self, width, height)
-                    if (atmo is not None and atmo.enabled and ImageTk is not None
-                        and str(fill).lower() == surf_low and is_bg)
+                    if (atmo_sig is not None and ImageTk is not None)
                     else None)
-            if crop is not None:
-                self._atmo_redraw = self._draw
-                self._bg_photo = ImageTk.PhotoImage(crop, master=self)
-                self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
-                if border:
+            swap_begin(self)
+            try:
+                if crop is not None:
+                    self._atmo_redraw = lambda: self._draw(force=True)
+                    self._bg_photo = ImageTk.PhotoImage(crop, master=self)
+                    self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
+                    if border:
+                        draw_round(self, theme, width, height, radius, fill, border, surface)
+                else:
                     draw_round(self, theme, width, height, radius, fill, border, surface)
-            else:
-                draw_round(self, theme, width, height, radius, fill, border, surface)
-            role = 'small_b' if self.size == 'small' else 'body_b'
-            glyph = theme.px(15 if self.size == 'small' else 16)
-            gap = theme.px(7) if self.text else 0
-            text_w = theme.measure(self.text, role) if self.text else 0
-            total = (glyph if self.icon else 0) + (gap if self.icon and self.text else 0) + text_w
-            x = (width - total) / 2.0
-            centre_y = height / 2.0
-            if self.icon:
-                icons.draw(self, self.icon, x + glyph / 2.0, centre_y, glyph, ink, surface=fill)
-                x += glyph + (gap if self.text else 0)
-            if self.text:
-                self.create_text(x, centre_y, text=self.text, anchor='w', fill=ink, font=theme.font(role))
+                role = 'small_b' if self.size == 'small' else 'body_b'
+                glyph = theme.px(15 if self.size == 'small' else 16)
+                gap = theme.px(7) if self.text else 0
+                text_w = theme.measure(self.text, role) if self.text else 0
+                total = (glyph if self.icon else 0) + (gap if self.icon and self.text else 0) + text_w
+                x = (width - total) / 2.0
+                centre_y = height / 2.0
+                if self.icon:
+                    icons.draw(self, self.icon, x + glyph / 2.0, centre_y, glyph, ink, surface=fill)
+                    x += glyph + (gap if self.text else 0)
+                if self.text:
+                    self.create_text(x, centre_y, text=self.text, anchor='w', fill=ink, font=theme.font(role))
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -553,6 +739,7 @@ class Toggle(tk.Canvas):
         self._draw()
 
     def _activate(self, _event=None):
+        self.theme.notify_interaction(self)
         if self._state != 'normal':
             return 'break'
         self.variable.set(not bool(self.variable.get()))
@@ -569,7 +756,7 @@ class Toggle(tk.Canvas):
                 pass
             self._job = None
         try:
-            animate = self.winfo_ismapped()
+            animate = self.winfo_ismapped() and self.theme.animations_enabled()
         except tk.TclError:
             return
         if not animate:
@@ -579,7 +766,7 @@ class Toggle(tk.Canvas):
         self._tween(self._pos, target, time.monotonic())
 
     def _tween(self, start, target, started):
-        progress = (time.monotonic() - started) / 0.14
+        progress = (time.monotonic() - started) / 0.19
         self._pos = start + (target - start) * ease_out(progress)
         self._draw()
         if progress < 1.0:
@@ -594,31 +781,34 @@ class Toggle(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = p[self.surface] if self.surface in p else self.surface
             on = bool(self.variable.get())
             disabled = self._state != 'normal'
             if disabled:
-                track = p['FIELD']
-                border = p['BORDER']
+                track = p['DISABLED_BG']
+                border = p['DISABLED_BORDER']
             else:
                 track = T.mix(p['TRACK'], p['ACCENT'], max(0.0, min(1.0, self._pos)))
-                border = T.mix(p['BORDER'], p['ACCENT'], max(0.0, min(1.0, self._pos)))
+                border = T.mix(p['BORDER_HI'], p['ACCENT'], max(0.0, min(1.0, self._pos)))
             if self._focus and not disabled:
                 border = p['ACCENT_HI']
             super().configure(bg=surface)
-            draw_round(self, theme, self._width, self._height, self._height // 2, track, border, surface)
-            diameter = self._height - theme.px(6)
-            travel = self._width - self._height
-            x = theme.px(3) + travel * self._pos
-            knob = p['TEXT3'] if disabled else ('#FFFFFF' if on or self._pos > 0.5 else p['TEXT2'] if theme.mode == 'dark' else '#FFFFFF')
-            photo = theme.circle(diameter, knob)
-            if photo is not None:
-                self.create_image(x, (self._height - diameter) / 2.0, image=photo, anchor='nw')
-                self._knob_photo = photo
-            else:
-                self.create_oval(x, (self._height - diameter) / 2.0, x + diameter, (self._height + diameter) / 2.0, fill=knob, outline='')
+            swap_begin(self)
+            try:
+                draw_round(self, theme, self._width, self._height, self._height // 2, track, border, surface)
+                diameter = self._height - theme.px(6)
+                travel = self._width - self._height
+                x = theme.px(3) + travel * self._pos
+                knob = p['DISABLED_FG'] if disabled else '#FFFFFF'
+                photo = theme.circle(diameter, knob)
+                if photo is not None:
+                    self.create_image(x, (self._height - diameter) / 2.0, image=photo, anchor='nw')
+                    self._knob_photo = photo
+                else:
+                    self.create_oval(x, (self._height - diameter) / 2.0, x + diameter, (self._height + diameter) / 2.0, fill=knob, outline='')
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -714,6 +904,7 @@ class Slider(tk.Canvas):
         return self.theme.px(10)
 
     def _on_press(self, event):
+        self.theme.notify_interaction(self)
         if self._state != 'normal':
             return
         try:
@@ -766,7 +957,6 @@ class Slider(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = p[self.surface] if self.surface in p else self.surface
             super().configure(bg=surface)
@@ -779,26 +969,30 @@ class Slider(tk.Canvas):
             span = max(1e-9, self.to - self.from_)
             fraction = (self._value - self.from_) / span
             thumb_x = margin + (width - 2 * margin) * fraction
-            track_fill = p['TRACK'] if not disabled else p['FIELD']
-            draw_track = lambda x0, x1, colour: self._bar(x0, x1, centre, thickness, colour, surface)
-            draw_track(margin, width - margin, track_fill)
-            if thumb_x > margin + 1:
-                draw_track(margin, thumb_x, p['TEXT3'] if disabled else (p['ACCENT_HI'] if (self._drag or self._hover) else p['ACCENT']))
-            active = self._drag or self._focus or self._hover
-            if active and not disabled:
-                halo = theme.px(22)
-                hphoto = theme.circle(halo, p['ACCENT_SOFT'])
-                if hphoto is not None:
-                    self.create_image(thumb_x - halo / 2.0, centre - halo / 2.0, image=hphoto, anchor='nw')
-                    self._halo_photo = hphoto
-            diameter = theme.px(18 if (self._drag or self._focus) else (17 if self._hover else 15))
-            colour = p['TEXT3'] if disabled else (p['ACCENT_HI'] if active else p['ACCENT'])
-            photo = theme.circle(diameter, colour, ring=surface, ring_width=max(1, theme.px(2)))
-            if photo is not None:
-                self.create_image(thumb_x - diameter / 2.0, centre - diameter / 2.0, image=photo, anchor='nw')
-                self._thumb_photo = photo
-            else:
-                self.create_oval(thumb_x - diameter / 2.0, centre - diameter / 2.0, thumb_x + diameter / 2.0, centre + diameter / 2.0, fill=colour, outline=surface, width=2)
+            track_fill = p['TRACK'] if not disabled else p['DISABLED_BORDER']
+            swap_begin(self)
+            try:
+                draw_track = lambda x0, x1, colour: self._bar(x0, x1, centre, thickness, colour, surface)
+                draw_track(margin, width - margin, track_fill)
+                if thumb_x > margin + 1:
+                    draw_track(margin, thumb_x, p['DISABLED_FG'] if disabled else (p['ACCENT_HI'] if (self._drag or self._hover) else p['ACCENT']))
+                active = self._drag or self._focus or self._hover
+                if active and not disabled:
+                    halo = theme.px(22)
+                    hphoto = theme.circle(halo, p['ACCENT_SOFT'])
+                    if hphoto is not None:
+                        self.create_image(thumb_x - halo / 2.0, centre - halo / 2.0, image=hphoto, anchor='nw')
+                        self._halo_photo = hphoto
+                diameter = theme.px(18 if (self._drag or self._focus) else (17 if self._hover else 15))
+                colour = p['DISABLED_FG'] if disabled else (p['ACCENT_HI'] if active else p['ACCENT'])
+                photo = theme.circle(diameter, colour, ring=surface, ring_width=max(1, theme.px(2)))
+                if photo is not None:
+                    self.create_image(thumb_x - diameter / 2.0, centre - diameter / 2.0, image=photo, anchor='nw')
+                    self._thumb_photo = photo
+                else:
+                    self.create_oval(thumb_x - diameter / 2.0, centre - diameter / 2.0, thumb_x + diameter / 2.0, centre + diameter / 2.0, fill=colour, outline=surface, width=2)
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -851,8 +1045,14 @@ class Segmented(tk.Canvas):
         if key == self.selected:
             return
         self.selected = key
+        if self._job:
+            try:
+                self.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
         target = self._target_x()
-        if animate:
+        if animate and self.theme.animations_enabled():
             self._tween(self._x, target, time.monotonic())
         else:
             self._x = target
@@ -861,8 +1061,8 @@ class Segmented(tk.Canvas):
             self.command(key)
 
     def _tween(self, start, target, started):
-        progress = (time.monotonic() - started) / 0.16
-        self._x = start + (target - start) * ease_out(progress)
+        progress = (time.monotonic() - started) / 0.22
+        self._x = start + (target - start) * ease_out_expo(progress)
         self._draw()
         if progress < 1.0:
             try:
@@ -875,6 +1075,7 @@ class Segmented(tk.Canvas):
             self._draw()
 
     def _on_click(self, event):
+        self.theme.notify_interaction(self)
         index = max(0, min(len(self.segments) - 1, int((event.x - self.theme.px(4)) // self._segment)))
         try:
             self.focus_set()
@@ -901,43 +1102,45 @@ class Segmented(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             surface = p[self.surface] if self.surface in p else self.surface
             super().configure(bg=surface)
             total = self._segment * len(self.segments) + theme.px(8)
             track_fill = p['CARD_SUB']
-            draw_round(self, theme, total, self._height, theme.px(11), track_fill, p['BORDER'], surface)
             inset = theme.px(4)
-            self.delete('indicator')
-            draw_round(self, theme, self._segment, self._height - inset * 2, theme.px(8), p['ACCENT_SOFT'], T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.65), track_fill, tag='indicator')
-            self.move('indicator', self._x, inset)
-            for index, item in enumerate(self.segments):
-                active = item['key'] == self.selected
-                hot = index == self._hover and not active
-                ink = p['ACCENT'] if active else (p['TEXT'] if hot else p['TEXT2'])
-                centre = inset + self._segment * index + self._segment / 2.0
-                text = item['label']
-                count = item.get('count')
-                glyph = theme.px(15) if item.get('icon') else 0
-                gap = theme.px(7) if glyph else 0
-                text_w = theme.measure(text, 'body_b')
-                badge = theme.measure(str(count), 'caption') + theme.px(14) if count is not None else 0
-                badge_gap = theme.px(7) if badge else 0
-                total_w = glyph + gap + text_w + badge_gap + badge
-                x = centre - total_w / 2.0
-                y = self._height / 2.0
-                if glyph:
-                    icons.draw(self, item['icon'], x + glyph / 2.0, y, glyph, ink, surface=track_fill)
-                    x += glyph + gap
-                self.create_text(x, y, text=text, anchor='w', fill=ink, font=theme.font('body_b'))
-                x += text_w + badge_gap
-                if badge:
-                    bh = theme.px(18)
-                    badge_bg = T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.22) if active else p['FIELD']
-                    draw_round(self, theme, badge, bh, bh // 2, badge_bg, None, p['ACCENT_SOFT'] if active else track_fill, tag='b_%d' % index)
-                    self.move('b_%d' % index, x, y - bh / 2.0)
-                    self.create_text(x + badge / 2.0, y, text=str(count), fill=ink, font=theme.font('caption'))
+            swap_begin(self)
+            try:
+                draw_round(self, theme, total, self._height, theme.px(11), track_fill, p['BORDER'], surface)
+                draw_round(self, theme, self._segment, self._height - inset * 2, theme.px(8), p['ACCENT_SOFT'], T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.65), track_fill, tag='indicator')
+                self.move('indicator', self._x, inset)
+                for index, item in enumerate(self.segments):
+                    active = item['key'] == self.selected
+                    hot = index == self._hover and not active
+                    ink = p['ACCENT'] if active else (p['TEXT'] if hot else p['TEXT2'])
+                    centre = inset + self._segment * index + self._segment / 2.0
+                    text = item['label']
+                    count = item.get('count')
+                    glyph = theme.px(15) if item.get('icon') else 0
+                    gap = theme.px(7) if glyph else 0
+                    text_w = theme.measure(text, 'body_b')
+                    badge = theme.measure(str(count), 'caption') + theme.px(14) if count is not None else 0
+                    badge_gap = theme.px(7) if badge else 0
+                    total_w = glyph + gap + text_w + badge_gap + badge
+                    x = centre - total_w / 2.0
+                    y = self._height / 2.0
+                    if glyph:
+                        icons.draw(self, item['icon'], x + glyph / 2.0, y, glyph, ink, surface=track_fill)
+                        x += glyph + gap
+                    self.create_text(x, y, text=text, anchor='w', fill=ink, font=theme.font('body_b'))
+                    x += text_w + badge_gap
+                    if badge:
+                        bh = theme.px(18)
+                        badge_bg = T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.22) if active else p['FIELD']
+                        draw_round(self, theme, badge, bh, bh // 2, badge_bg, None, p['ACCENT_SOFT'] if active else track_fill, tag='b_%d' % index)
+                        self.move('b_%d' % index, x, y - bh / 2.0)
+                        self.create_text(x + badge / 2.0, y, text=str(count), fill=ink, font=theme.font('caption'))
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -956,11 +1159,11 @@ class Field(tk.Frame):
         theme.bind(self, bg='FIELD', highlightbackground='BORDER', highlightcolor='BORDER')
         theme.register(self)
         if icon:
-            self.icon = icon_canvas(theme, self, icon, 16, 'TEXT3', 'FIELD')
+            self.icon = icon_canvas(theme, self, icon, 16, 'TEXT2', 'FIELD')
             self.icon.pack(side='left', padx=(theme.px(10), 0))
         role = 'mono' if mono else 'body'
         self.entry = tk.Entry(self, textvariable=textvariable, width=width, bd=0, relief='flat', highlightthickness=0, justify=justify, font=theme.font(role))
-        theme.bind(self.entry, bg='FIELD', fg='TEXT', insertbackground='TEXT', disabledbackground='FIELD', disabledforeground='TEXT3', readonlybackground='FIELD', selectbackground='ACCENT', selectforeground='ACCENT_TEXT')
+        theme.bind(self.entry, bg='FIELD', fg='TEXT', insertbackground='TEXT', disabledbackground='DISABLED_BG', disabledforeground='DISABLED_FG', readonlybackground='FIELD', selectbackground='ACCENT', selectforeground='ACCENT_TEXT')
         self.entry.pack(side='left', fill='x', expand=True, padx=theme.px(9), pady=theme.px(7))
         self._clear_btn = None
         self._clear_shown = False
@@ -1011,11 +1214,19 @@ class Field(tk.Frame):
         except tk.TclError:
             pass
 
+    def _current_text(self):
+        try:
+            if self.variable is not None:
+                return str(self.variable.get())
+            return str(self.entry.get())
+        except tk.TclError:
+            return ''
+
     def _sync_state(self):
         self._update_hint()
         if self._clear_btn is not None:
             try:
-                has_text = bool(self.entry.get())
+                has_text = bool(self._current_text())
                 if has_text and not self._clear_shown:
                     self._clear_shown = True
                     self._clear_btn.pack(side='right', padx=(0, self.theme.px(6)))
@@ -1035,7 +1246,7 @@ class Field(tk.Frame):
         if self._hint is None:
             return
         try:
-            show = not self.entry.get()
+            show = not self._current_text()
             if show:
                 self._hint.place(in_=self.entry, x=0, rely=0.5, anchor='w')
             else:
@@ -1088,6 +1299,7 @@ class Card(tk.Frame):
         self._hoverable = bool(hoverable)
         self._selected = False
         self._outline_override = None
+        self._draw_sig = None
         self._atmo_skip = True          # completely covered by its canvas and body: needs no gradient backdrop
         theme.bind(self, bg=surface)
         theme.register(self)
@@ -1122,30 +1334,39 @@ class Card(tk.Frame):
         self._draw()
 
     def restyle(self):
-        self._draw()
+        self._draw(force=True)
 
     def refresh_corners(self):
         self.theme.refresh_corners(self._canvas)
 
-    def _draw(self):
+    def _draw(self, force=False):
         try:
             p = self.theme.p
             width, height = self._size
             if width < 5:
                 return
-            self._canvas.delete('all')
             surface = p[self.surface] if self.surface in p else self.surface
             fill = p[self.fill] if self.fill in p else self.fill
             token = self._outline_override or ('BORDER_HI' if (self._hoverable and self._hover) else self.border)
             border = p[token] if token in p else token
+            atmo = self.theme.atmosphere
+            atmo_sig = atmo.signature(self._canvas) if (atmo is not None and atmo.enabled) else None
+            sig = (width, height, surface, fill, border, self.accent, self.theme.mode, atmo_sig)
+            if not force and sig == self._draw_sig:
+                return
+            self._draw_sig = sig
             self._canvas.configure(bg=surface)
             rad = self.theme.px(self.radius)
-            draw_round(self._canvas, self.theme, width, height, rad, fill, border, surface)
-            if self.accent:
-                acc = p[self.accent] if self.accent in p else self.accent
-                pad = max(rad, self.theme.px(12))
-                if width > pad * 2 + 8:
-                    self._canvas.create_rectangle(pad, 1, width - pad, max(2, self.theme.px(2)), fill=acc, outline='')
+            swap_begin(self._canvas)
+            try:
+                draw_round(self._canvas, self.theme, width, height, rad, fill, border, surface)
+                if self.accent:
+                    acc = p[self.accent] if self.accent in p else self.accent
+                    pad = max(rad, self.theme.px(12))
+                    if width > pad * 2 + 8:
+                        self._canvas.create_rectangle(pad, 1, width - pad, max(2, self.theme.px(2)), fill=acc, outline='')
+            finally:
+                swap_end(self._canvas)
         except tk.TclError:
             pass
 
@@ -1197,6 +1418,7 @@ class SlimScrollbar(tk.Canvas):
         return top, min(height, bottom)
 
     def _press(self, event):
+        self.theme.notify_interaction(self)
         top, bottom = self._thumb()
         height = max(1, self.winfo_height())
         if top <= event.y <= bottom:
@@ -1205,6 +1427,7 @@ class SlimScrollbar(tk.Canvas):
             span = self._last - self._first
             self.command('moveto', max(0.0, min(1.0 - span, event.y / height - span / 2.0)))
             self._drag_offset = (bottom - top) / 2.0
+        return 'break'
 
     def _motion(self, event):
         if self._drag_offset is None:
@@ -1215,7 +1438,6 @@ class SlimScrollbar(tk.Canvas):
 
     def _draw(self):
         try:
-            self.delete('all')
             self._drawn = None
             p = self.theme.p
             width = max(4, self.winfo_width())
@@ -1225,19 +1447,24 @@ class SlimScrollbar(tk.Canvas):
             atmo = self.theme.atmosphere
             surf_low = str(surface).lower()
             is_bg = surf_low in (str(p['BG']).lower(), str(p['SIDEBAR']).lower())
-            if atmo is not None and atmo.enabled and ImageTk is not None and is_bg:
-                crop = atmo.crop_for(self, width, height)
-                if crop is not None:
-                    self._atmo_redraw = self._draw
-                    self._bg_photo = ImageTk.PhotoImage(crop, master=self)
-                    self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
-            if not self.needed():
-                return
-            top, bottom = self._thumb()
-            inset = self.theme.px(2)
-            draw_round(self, self.theme, width - inset * 2, max(4, int(bottom - top)), (width - inset * 2) // 2, p['BORDER_HI'], None, surface)
-            self.move('shape', inset, top)
-            self._drawn = ((int(bottom - top), self.winfo_width(), self.theme.mode), top)
+            swap_begin(self)
+            try:
+                if atmo is not None and atmo.enabled and ImageTk is not None and is_bg:
+                    crop = atmo.crop_for(self, width, height)
+                    if crop is not None:
+                        self._atmo_redraw = self._draw
+                        self._bg_photo = ImageTk.PhotoImage(crop, master=self)
+                        self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
+                if not self.needed():
+                    return
+                top, bottom = self._thumb()
+                inset = self.theme.px(2)
+                thumb_fill = p['SCROLL_HI'] if self._drag_offset is not None else p['SCROLL']
+                draw_round(self, self.theme, width - inset * 2, max(4, int(bottom - top)), (width - inset * 2) // 2, thumb_fill, None, surface)
+                self.move('shape', inset, top)
+                self._drawn = ((int(bottom - top), self.winfo_width(), self.theme.mode), top)
+            finally:
+                swap_end(self)
         except tk.TclError:
             pass
 
@@ -1264,6 +1491,9 @@ class ScrollArea(tk.Frame):
         self._layout_fn = None
         self._layout_job = None
         self._yscroll_unit = 0
+        self._drag_rem = 0.0
+        self._scroll_cancel_fn = None
+        self._sync_job = None
         theme.bind(self, bg=surface)
         opts = {}
         if width:
@@ -1442,6 +1672,9 @@ class ScrollArea(tk.Frame):
         except (tk.TclError, AttributeError, ValueError, TypeError):
             return 0
 
+    def set_scroll_cancel(self, fn):
+        self._scroll_cancel_fn = fn
+
     def _scrolled(self, first, last):
         needed = float(last) - float(first) < 0.999
         try:
@@ -1449,37 +1682,90 @@ class ScrollArea(tk.Frame):
                 self._bar_shown = needed          # place()/place_forget() only when visibility really changes
                 if needed:
                     self.scrollbar.place(relx=1.0, rely=0.0, relheight=1.0, anchor='ne')
+                    self.scrollbar.lift()
                 else:
                     self.scrollbar.place_forget()
+            elif needed:
+                self.scrollbar.lift()
         except tk.TclError:
             pass
         self.scrollbar.set(first, last)
 
     def _inner_changed(self, _event=None):
-        try:
-            self._sync_window_height()
-            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
-        except tk.TclError:
-            pass
+        self.sync_scroll(reset_top=False)
 
     def _canvas_changed(self, event):
         try:
             self.canvas.itemconfigure(self._window, width=event.width)
-            self._sync_window_height(event.height)
-            self.canvas.configure(scrollregion=self.canvas.bbox('all'))
+            self.sync_scroll(reset_top=False, canvas_w=event.width, canvas_h=event.height)
         except tk.TclError:
             pass
 
-    def _sync_window_height(self, canvas_h=None):
+    def sync_scroll(self, reset_top=False, canvas_w=None, canvas_h=None):
+        """Synchronize embedded window width, deterministic scrollregion, scrollbar thumb, and optional top reset."""
+        if self.flow:
+            if reset_top:
+                self._flow_yview_moveto(0.0)
+            return
         try:
-            cv_h = canvas_h if canvas_h is not None else int(self.canvas.winfo_height())
-            req_h = int(self.inner.winfo_reqheight())
-            if cv_h > 10 and req_h < cv_h:
-                self.canvas.itemconfigure(self._window, height=cv_h)
+            self.inner.update_idletasks()
+            cv_w = int(canvas_w if canvas_w is not None else self.canvas.winfo_width())
+            cv_h = int(canvas_h if canvas_h is not None else self.canvas.winfo_height())
+            if cv_w < 10:
+                cv_w = max(1, int(self.winfo_width() or self.inner.winfo_reqwidth() or 200))
+            if cv_h < 10:
+                cv_h = max(1, int(self.winfo_height() or 200))
+            req_h = max(0, int(self.inner.winfo_reqheight()))
+            target_h = max(cv_h, req_h)
+            self.canvas.itemconfigure(self._window, width=cv_w, height=target_h)
+            self.canvas.configure(scrollregion=(0, 0, cv_w, target_h))
+            if reset_top or req_h <= cv_h:
+                if callable(self._scroll_cancel_fn):
+                    self._scroll_cancel_fn()
+                self.canvas.yview_moveto(0.0)
+            if req_h <= cv_h:
+                first, last = (0.0, 1.0)
             else:
-                self.canvas.itemconfigure(self._window, height=0)
+                first, last = self.canvas.yview()
+            self._scrolled(first, last)
         except tk.TclError:
             pass
+
+    def scroll_widget_into_view(self, widget, align='center'):
+        """Deterministically scroll a non-flow ScrollArea so `widget` is immediately visible."""
+        if self.flow or widget is None:
+            return False
+        try:
+            self.sync_scroll(reset_top=False)
+            self.inner.update_idletasks()
+            cv_h = int(self.canvas.winfo_height() or self.winfo_height() or 0)
+            req_h = max(0, int(self.inner.winfo_reqheight()))
+            if cv_h < 20:
+                return False
+            if req_h <= cv_h:
+                self.canvas.yview_moveto(0.0)
+                self._scrolled(0.0, 1.0)
+                return True
+            row_y = int(widget.winfo_y())
+            row_h = max(1, int(widget.winfo_height() or widget.winfo_reqheight()))
+            max_scroll = max(1, req_h - cv_h)
+            if align == 'center':
+                target_y = row_y - max(0, (cv_h - row_h) // 2)
+            else:
+                first, last = self.canvas.yview()
+                top = float(first) * req_h
+                bot = float(last) * req_h
+                if row_y >= top and (row_y + row_h) <= bot:
+                    return True
+                target_y = row_y - self.theme.px(8)
+            target_y = max(0, min(max_scroll, target_y))
+            if callable(self._scroll_cancel_fn):
+                self._scroll_cancel_fn()
+            self.canvas.yview_moveto(target_y / float(req_h))
+            self._scrolled(*self.canvas.yview())
+            return True
+        except tk.TclError:
+            return False
 
     def fit(self, max_height):
         """Size the viewport to its content (up to max_height); used by dialogs."""
@@ -1496,14 +1782,55 @@ class ScrollArea(tk.Frame):
         except tk.TclError:
             pass
 
+    def can_scroll(self, delta=0):
+        """Return True when this ScrollArea can scroll further in `delta`'s direction (or anywhere if delta==0)."""
+        try:
+            first, last = self.canvas.yview()
+        except tk.TclError:
+            return False
+        if (float(last) - float(first)) >= 0.999:
+            return False
+        if delta > 0:
+            return float(last) < 0.999
+        if delta < 0:
+            return float(first) > 1e-4
+        return True
+
+    def scroll_pixels(self, pixels):
+        """Scroll synchronously by `pixels` (+down, -up) with fractional accumulation; return moved delta."""
+        if self.flow:
+            before = self._scroll_y
+            self._drag_rem += float(pixels)
+            step = int(round(self._drag_rem))
+            if step:
+                self._drag_rem -= step
+                self._scroll_y += step
+                self._apply_flow_scroll()
+            return self._scroll_y - before
+        try:
+            if self._yscroll_unit != 1:
+                self.canvas.configure(yscrollincrement=1)
+                self._yscroll_unit = 1
+            self._drag_rem += float(pixels)
+            step = int(round(self._drag_rem))
+            if not step:
+                return 0
+            before = self.canvas.yview()
+            self._drag_rem -= step
+            self.canvas.yview_scroll(step, 'units')
+            after = self.canvas.yview()
+            return step if after != before else 0
+        except tk.TclError:
+            return 0
+
     def scroll_top(self):
+        self._drag_rem = 0.0
+        if callable(self._scroll_cancel_fn):
+            self._scroll_cancel_fn()
         if self.flow:
             self._flow_yview_moveto(0.0)
             return
-        try:
-            self.canvas.yview_moveto(0)
-        except tk.TclError:
-            pass
+        self.sync_scroll(reset_top=True)
 
 
 # --------------------------------------------------------------------------------------- tooltip
@@ -1516,6 +1843,8 @@ class Tooltip:
         widget.bind('<Enter>', self._schedule, add='+')
         widget.bind('<Leave>', self._hide, add='+')
         widget.bind('<ButtonPress>', self._hide, add='+')
+        widget.bind('<Unmap>', self._hide, add='+')
+        widget.bind('<Destroy>', self._hide, add='+')
 
     def _schedule(self, _event=None):
         self._hide()
@@ -1527,6 +1856,9 @@ class Tooltip:
     def _show(self):
         self.job = None
         try:
+            prev = getattr(self.theme, '_active_tip', None)
+            if prev is not None and prev is not self:
+                prev._hide()
             theme, p = self.theme, self.theme.p
             tip = tk.Toplevel(self.widget)
             tip._no_round = True
@@ -1536,21 +1868,24 @@ class Tooltip:
             body = tk.Label(tip, text=self.text, bg=p['CARD_HI'], fg=p['TEXT'], font=theme.font('small'), padx=theme.px(11), pady=theme.px(7), justify='left', wraplength=theme.px(300), bd=0, highlightthickness=0)
             body.pack(padx=1, pady=1)
             tip.update_idletasks()
-            sw, sh = self.widget.winfo_screenwidth(), self.widget.winfo_screenheight()
+            wx0, wy0, wx1, wy1 = workarea_for(self.widget)
             tw, th = tip.winfo_reqwidth(), tip.winfo_reqheight()
             x = self.widget.winfo_pointerx() + theme.px(14)
             y = self.widget.winfo_pointery() + theme.px(18)
-            if x + tw > sw - theme.px(12):
-                x = max(theme.px(8), self.widget.winfo_pointerx() - tw - theme.px(10))
-            if y + th > sh - theme.px(44):
-                y = max(theme.px(8), self.widget.winfo_pointery() - th - theme.px(10))
+            if x + tw > wx1 - theme.px(12):
+                x = max(wx0 + theme.px(8), self.widget.winfo_pointerx() - tw - theme.px(10))
+            if y + th > wy1 - theme.px(8):
+                y = max(wy0 + theme.px(8), self.widget.winfo_pointery() - th - theme.px(10))
             tip.geometry('+%d+%d' % (x, y))
             tip.deiconify()
             self.tip = tip
+            self.theme._active_tip = self
         except tk.TclError:
             self.tip = None
 
     def _hide(self, _event=None):
+        if getattr(self.theme, '_active_tip', None) is self:
+            self.theme._active_tip = None
         if self.job:
             try:
                 self.widget.after_cancel(self.job)
@@ -1680,7 +2015,7 @@ class Dialog:
             pass
 
     def _fade(self, started):
-        progress = (time.monotonic() - started) / 0.14
+        progress = (time.monotonic() - started) / 0.20
         try:
             self.top.attributes('-alpha', min(1.0, ease_out(progress)))
             if progress < 1.0 and not self.closed:

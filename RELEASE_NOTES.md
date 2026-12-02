@@ -1,66 +1,46 @@
-# GitHub Release Preparation & Metadata
+# GitHub Release Preparation & Metadata (`v2.0.0`)
 
-Use this guide when creating the GitHub repository **`G6-KF-RGB-Control-Centre`** and publishing your first release (`v2.0.0`).
+Release reference and metadata for **G6 KF RGB Control Centre v2.0.0** (`Krishkumarsaw/G6-KF-RGB-Control-Centre`).
 
 ---
 
 ## 1. Repository Metadata
 
 - **Repository Name:** `G6-KF-RGB-Control-Centre`
-- **Description:**
-  > A modern RGB keyboard control centre for compatible GIGABYTE G6 KF laptops, featuring lighting effects, colour controls, presets, scheduling and a desktop interface.
+- **Release Tag:** `v2.0.0`
+- **Standalone Asset Filename:** `G6 KF RGB Control Centre.exe`
 - **Recommended GitHub Topics:**
   `gigabyte-g6-kf` `clevo` `rgb-keyboard` `keyboard-backlight` `windows` `python` `tkinter` `pillow` `desktop-app` `gaming-laptop`
 
 ---
 
-## 2. Create & Push Repository (When You Approve)
+## 2. Publishing GitHub Release `v2.0.0`
 
-Git is already initialized locally on branch `main` with clean source & docs only (`engine/*.exe`, `engine/*.dll`, `dist/`, and caches are ignored).
+Using GitHub CLI (`gh`):
 
-### Option A — Using GitHub Website
-1. Create a new empty repository on GitHub named **`G6-KF-RGB-Control-Centre`** (do **not** initialize with README/LICENSE/.gitignore since they already exist locally).
-2. Run inside `G6-KF-RGB-Control-Centre\`:
-   ```bat
-   git remote add origin https://github.com/krishkumarsaw/G6-KF-RGB-Control-Centre.git
-   git push -u origin main
-   ```
-
-### Option B — Using GitHub CLI (`gh`)
 ```bat
-winget install GitHub.cli
-gh auth login
-gh repo create G6-KF-RGB-Control-Centre --public --source=. --remote=origin --push --description "A modern RGB keyboard control centre for compatible GIGABYTE G6 KF laptops, featuring lighting effects, colour controls, presets, scheduling and a desktop interface."
+gh release create v2.0.0 "dist\G6 KF RGB Control Centre.exe#G6 KF RGB Control Centre.exe" --title "G6 KF RGB Control Centre v2.0.0" --notes-file RELEASE_NOTES.md
 ```
 
 ---
 
-## 3. Packaging a GitHub Release (`v2.0.0`)
+## Release Description (`v2.0.0`)
 
-> ⚠️ **Important Redistribution Warning:** Do **not** include `engine/CLEVO_KeyboardColour.exe` or `engine/InsydeDCHU.dll` inside public GitHub Release ZIPs unless you hold explicit distribution permission from their respective rights holders (see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).  
-> The recommended public release is either:
-> 1. **Source + build-ready archive** (`git tag -a v2.0.0 -m "Release v2.0.0"` & `git push origin v2.0.0`), where users run `build\build.bat` locally after placing their own `engine\` binaries, **or**
-> 2. **Portable Windows EXE release ZIP** containing `_internal\` **without** `_internal\engine\CLEVO_KeyboardColour.exe` and `_internal\engine\InsydeDCHU.dll`, plus a note pointing to [`engine/README.md`](engine/README.md).
-
----
-
-## 4. Suggested GitHub Release Description (`v2.0.0`)
-
-```markdown
 ## G6 KF RGB Control Centre v2.0.0
 
-A lightweight Windows desktop control centre for single-zone RGB keyboard lighting on compatible **GIGABYTE G6 KF** (CLEVO) laptops.
+Major **Effects Upgrade, Device Management & UI Refinement** release for compatible **GIGABYTE G6 KF** (CLEVO) single-zone RGB laptop keyboards on Windows 10/11.
 
 ### Highlights
-- **55 Lighting Effects** across 9 categories, including the new **Single-Colour** category (7 single-hue animations: Breathing, Pulse, Fade, Wave, Slow Glow, Heartbeat, Shimmer) plus Native CLEVO hardware modes.
-- **3D Interactive Keyboard Preview** synchronized smoothly in real time with brightness and active colours.
-- **Presets & Weekly/One-Time Scheduler** with conflict detection and JSON validation.
-- **System Tray Quick Settings** with dynamic **Quick Presets** and **Off Sleep Timer** synchronization.
-- **Atomic Dark & Light Themes** layered over a stationary luminous-wave canvas architecture.
-- **Backup & Restore** preferences with schema-validated previewed JSON import/export.
+- **60 Curated Lighting Effects across 11 Categories** (`Static`, `Breathing`, `Pulse`, `Wave`, `Rainbow`, `Gradient`, `Reactive`, `Animation`, `Single Colour`, `Atmosphere`, and `Native CLEVO`), consolidating legacy duplicates cleanly with automatic settings migration.
+- **Cycle-Synchronized Random Colour Engine**: Smooth or instant random colour shifting strictly on completed cycles across spectrum, presets, or custom user palettes.
+- **Win32 RawInput Typing-Reactive Effects**: `Typing Glow`, `Typing Pulse`, `Typing Cadence Heat`, and `Activity Fade` powered by lightweight zone-wide Windows input activity monitoring.
+- **Keyboard Device Selector & Auto Engine Resolution**: Sidebar device switcher with automatic CLEVO/GIGABYTE detection and bundled/OEM/DriverStore engine discovery.
+- **Active Lighting Direct Navigation**: Clicking **Effects** from Home jumps straight to the currently running effect in Effects Studio and highlights it as `ACTIVE`.
+- **Decoupled 30 FPS Preview & Async Hardware Worker**: Smooth `~30 FPS` 3D preview + coalesced `0.25 s` asynchronous hardware commands with `0.75 s` smoothstep static transitions.
+- **Complete Dark & Light UI Overhaul**: Consistent `1px` hairline card/input borders, audited Dark/Light contrast, unified dropdown toggle/Escape dismissal, upward Device Selector popup positioning, and category-switch scroll reset.
+- **Single-File Windows Release (`G6 KF RGB Control Centre.exe`)**: Ready-to-run standalone `--onefile` executable attached directly to this release.
 
-### Setup Notes
-1. Windows 10/11 (64-bit) with Administrator privileges is required for hardware register writes.
-2. Due to licensing (`THIRD_PARTY_NOTICES.md`), `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` are not redistributed in this repository — place them in `engine\` (or `_internal\engine\`) following [`engine/README.md`](engine/README.md).
-3. See [`DEVICE_COMPATIBILITY.md`](DEVICE_COMPATIBILITY.md) and [`BUILD.md`](BUILD.md) for compatibility details and build steps.
-```
+### Setup & Attribution Notes
+1. **Windows 10 / 11 (64-bit) with Administrator privileges** is required for ACPI/WMI keyboard writes (the app prompts via UAC automatically).
+2. Source control excludes proprietary OEM binaries per [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md); to build from source locally, place `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` in `engine\` following [`engine/README.md`](engine/README.md) and run `build\build.bat` or `build\build_onefile.bat`.
+3. See [`DEVICE_COMPATIBILITY.md`](DEVICE_COMPATIBILITY.md) and [`docs/EFFECTS_UPGRADE.md`](docs/EFFECTS_UPGRADE.md) for full compatibility and effect details.

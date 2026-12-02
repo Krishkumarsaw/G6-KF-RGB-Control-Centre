@@ -33,7 +33,7 @@ BEHAVIOR_TOGGLES = (
 )
 
 MOTION_TOGGLES = (
-    ('pageTransitions', 'Animate page transitions (1000 ms)', 'Smoothly glide between pages over 1 second when enabled.'),
+    ('pageTransitions', 'Animate UI & page transitions', 'Smoothly glide between pages, switches and menus (180–240 ms).'),
 )
 
 ALL_TOGGLE_DEFAULTS = {'closeToTray': True, 'pageTransitions': True}
@@ -248,7 +248,8 @@ class SettingsPage(Page):
         two_cols = cw >= theme.px(860)
         col_w = (cw - gap) // 2 if two_cols else cw
         for card in all_cards:
-            card.place(x=padx, y=pady, width=col_w)
+            card.place(x=padx, y=pady, width=col_w, height='')
+        self._flow_body.update_idletasks()
         self._flow_body.update_idletasks()
         items = []
         if two_cols:
@@ -276,7 +277,6 @@ class SettingsPage(Page):
     def _draw_about_icon(self):
         try:
             canvas, theme, p = self.about_icon, self.ui.theme, self.ui.theme.p
-            canvas.delete('all')
             side = theme.px(40)
             canvas.configure(bg=p['CARD'])
             photo = None
@@ -291,12 +291,16 @@ class SettingsPage(Page):
                     photo = ImageTk.PhotoImage(comp, master=canvas)
                 except Exception:
                     photo = None
-            if photo is not None:
-                self._about_photo = photo
-                canvas.create_image(0, 0, image=photo, anchor='nw')
-            else:
-                K.draw_round(canvas, theme, side, side, theme.px(10), p['ACCENT'], None, p['CARD'])
-                canvas.create_text(side / 2.0, side / 2.0, text='G6', fill=p['ACCENT_TEXT'], font=theme.font('body_b'))
+            K.swap_begin(canvas)
+            try:
+                if photo is not None:
+                    self._about_photo = photo
+                    canvas.create_image(0, 0, image=photo, anchor='nw')
+                else:
+                    K.draw_round(canvas, theme, side, side, theme.px(10), p['ACCENT'], None, p['CARD'])
+                    canvas.create_text(side / 2.0, side / 2.0, text='G6', fill=p['ACCENT_TEXT'], font=theme.font('body_b'))
+            finally:
+                K.swap_end(canvas)
         except tk.TclError:
             pass
 
@@ -347,9 +351,16 @@ class SettingsPage(Page):
         theme = self.ui.theme
         text = self.default_color_var.get().strip()
         colour = text if re.fullmatch('#[0-9A-Fa-f]{6}', text) else theme.p['FIELD']
+        sig = (colour, theme.mode)
+        if sig == getattr(self, '_chip_sig', None):
+            return
+        self._chip_sig = sig
         try:
-            self.default_chip.delete('all')
-            K.draw_round(self.default_chip, theme, theme.px(26), theme.px(26), theme.px(8), colour, theme.p['BORDER_HI'], theme.p['CARD'])
+            K.swap_begin(self.default_chip)
+            try:
+                K.draw_round(self.default_chip, theme, theme.px(26), theme.px(26), theme.px(8), colour, theme.p['BORDER_HI'], theme.p['CARD'])
+            finally:
+                K.swap_end(self.default_chip)
         except tk.TclError:
             pass
 
@@ -451,7 +462,13 @@ class SettingsPage(Page):
             label = 'Inactive'
             fg_token = 'TEXT3'
         text = '%s · %02d:%02d:%02d' % (label, hours, minutes, seconds)
-        self.ui.theme.bind(self.sleep_status, fg=fg_token)
+        sig = (fg_token, text)
+        if sig == getattr(self, '_sleep_sig', None):
+            return
+        self._sleep_sig = sig
+        if fg_token != getattr(self, '_sleep_fg_tok', None):
+            self._sleep_fg_tok = fg_token
+            self.ui.theme.bind(self.sleep_status, fg=fg_token)
         if self.sleep_status.cget('text') != text:
             self.sleep_status.configure(text=text)
 
@@ -460,6 +477,10 @@ class SettingsPage(Page):
         if not self.built:
             return
         level, short, _long = self.ui.engine_state()
+        sig = (level, short, self.ui.theme.mode)
+        if sig == getattr(self, '_status_sig', None):
+            return
+        self._status_sig = sig
         fg, bg = {'ok': ('OK', 'OK_SOFT'), 'warn': ('WARN', 'WARN_SOFT')}.get(level, ('ERROR', 'ERROR_SOFT'))
         self.engine_pill.configure(text=short, fg=fg, bg=bg)
 
@@ -470,25 +491,43 @@ class SettingsPage(Page):
         prefs = app.preferences
         for key, var in self.pref_vars.items():
             default = ALL_TOGGLE_DEFAULTS.get(key, False)
-            var.set(app.is_startup_enabled() if key == 'launchOnStartup' else bool(prefs.get(key, default)))
+            target = app.is_startup_enabled() if key == 'launchOnStartup' else bool(prefs.get(key, default))
+            if bool(var.get()) != target:
+                var.set(target)
         self.appearance.select(self.ui.theme.mode, animate=False)
-        self.ui.sleep_timer_enabled_var.set(bool(prefs.get('sleepTimerEnabled', False)))
+        sleep_on = bool(prefs.get('sleepTimerEnabled', False))
+        if bool(self.ui.sleep_timer_enabled_var.get()) != sleep_on:
+            self.ui.sleep_timer_enabled_var.set(sleep_on)
         minutes = self._int_pref('sleepTimerDurationMinutes', 30, 1, 1440)
-        self.sleep_choice.set(self._choice_for(minutes))
-        self.sleep_custom_var.set(minutes)
-        if self.sleep_choice.get() == CUSTOM:
-            self.custom_row.pack(fill='x', pady=(self.ui.theme.px(8), 0), after=self.sleep_select.master)
-        else:
-            self.custom_row.pack_forget()
+        choice_lbl = self._choice_for(minutes)
+        if self.sleep_choice.get() != choice_lbl:
+            self.sleep_choice.set(choice_lbl)
+        if int(self.sleep_custom_var.get()) != minutes:
+            self.sleep_custom_var.set(minutes)
+        is_custom = (choice_lbl == CUSTOM)
+        if is_custom != getattr(self, '_custom_row_shown', None):
+            self._custom_row_shown = is_custom
+            if is_custom:
+                self.custom_row.pack(fill='x', pady=(self.ui.theme.px(8), 0), after=self.sleep_select.master)
+            else:
+                self.custom_row.pack_forget()
         value = self._int_pref('defaultBrightness', 100, 5, 100)
-        self.default_brightness_var.set(value)
-        self.default_brightness_text.set('%d%%' % value)
+        if int(self.default_brightness_var.get()) != value:
+            self.default_brightness_var.set(value)
+        if self.default_brightness_text.get() != ('%d%%' % value):
+            self.default_brightness_text.set('%d%%' % value)
         speed = self._int_pref('defaultSpeed', 100, 1, 1000)
-        self.default_speed_var.set(speed)
-        self.default_speed_text.set(str(speed))
-        self.default_effect_var.set(self._effect_name(prefs.get('defaultEffect', 'breathe')))
-        self.default_color_var.set('#' + str(prefs.get('defaultColor', '815CFF')).lstrip('#').upper())
-        self._paint_default_chip()
+        if int(self.default_speed_var.get()) != speed:
+            self.default_speed_var.set(speed)
+        if self.default_speed_text.get() != str(speed):
+            self.default_speed_text.set(str(speed))
+        eff_name = self._effect_name(prefs.get('defaultEffect', 'breathe'))
+        if self.default_effect_var.get() != eff_name:
+            self.default_effect_var.set(eff_name)
+        def_col = '#' + str(prefs.get('defaultColor', '815CFF')).lstrip('#').upper()
+        if self.default_color_var.get() != def_col:
+            self.default_color_var.set(def_col)
+            self._paint_default_chip()
         self.refresh_sleep()
 
     def on_theme(self):

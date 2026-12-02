@@ -1,6 +1,6 @@
 # Build Instructions
 
-These instructions describe how to run **G6 KF RGB Control Centre** from source and build the standalone Windows executable (`dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe`).
+These instructions describe how to run **G6 KF RGB Control Centre** from source and build the standalone Windows executable (`dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe` or single-file `dist\G6 KF RGB Control Centre.exe`).
 
 ---
 
@@ -63,15 +63,15 @@ build\build.bat
 `build\build.bat`:
 1. Installs/verifies dependencies from `requirements.txt`.
 2. Regenerates `assets\g6kf_icon.ico`.
-3. Byte-compiles all 20 Python modules in `src\` (`python -m py_compile ...`) to fail fast on syntax issues.
+3. Byte-compiles all 23 Python modules in `src\` (`python -m py_compile ...`) to fail fast on syntax issues.
 4. Packages the app with PyInstaller (`--onedir --windowed --icon ..\assets\g6kf_icon.ico --add-data ..\assets;assets --add-data ..\engine;engine`) into:
    ```
    dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe
    ```
 
-### Alternative Single-File Build (`--onefile`)
+### Single-File Release Build (`--onefile`)
 
-For a single `.exe` (starts slightly slower due to runtime extraction to `%TEMP%`):
+For a standalone single `.exe` (starts slightly slower due to runtime extraction to `%TEMP%`):
 
 ```bat
 build\build_onefile.bat
@@ -87,18 +87,18 @@ dist\G6 KF RGB Control Centre.exe
 ## 5. Build Output Verification Checklist
 
 After building:
-1. Confirm `dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe` exists.
-2. Confirm `_internal\assets\` contains all 5 assets (`g6kf_icon.ico`, `g6kf_icon_256.png`, `g6kf_icon_64.png`, `g6kf_icon_source.jpg`, `g6kf_waves_bg.jpg`).
-3. Confirm `_internal\engine\` contains your locally supplied `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` if building for local hardware use.
+1. Confirm `dist\G6 KF RGB Control Centre\G6 KF RGB Control Centre.exe` (or `dist\G6 KF RGB Control Centre.exe` for `--onefile`) exists.
+2. Confirm `_internal\assets\` (or bundled PyInstaller archive data) contains all 5 assets (`g6kf_icon.ico`, `g6kf_icon_256.png`, `g6kf_icon_64.png`, `g6kf_icon_source.jpg`, `g6kf_waves_bg.jpg`).
+3. Confirm `_internal\engine\` (or bundled archive) contains your locally supplied `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` if building for local hardware use.
 4. Launch the `.exe` (accept UAC prompt) and verify:
    - Window opens with the RGB Wave icon in both title bar and taskbar, with no black restore flicker.
-   - Dark/Light toggle switches cleanly across all pages and cards.
-   - **Single-Colour** effects and preset scheduling update the 3D preview and hardware.
+   - Dark/Light toggle switches cleanly across all pages, cards, and `1px` borders.
+   - Effects Studio (`60` effects across `11` categories), Active Lighting **Effects** navigation, Device Selector popup, and preset scheduling update the 3D preview and hardware smoothly.
    - Right-click tray icon shows **Quick Presets** and **Sleep timer → Off Sleep Timer**.
 
 ---
 
 ## Troubleshooting Builds
 
-- **`PermissionError: Access is denied` during rebuild**: Exit any running `G6 KF RGB Control Centre.exe` instance via **Exit Application** in the system tray before running `build\build.bat`.
+- **`PermissionError: Access is denied` during rebuild**: Exit any running `G6 KF RGB Control Centre.exe` instance via **Exit Application** in the system tray before running `build\build.bat` or `build\build_onefile.bat`.
 - **Stale Windows taskbar/shortcut icon**: Run `ie4uinit.exe -show` or restart Windows Explorer to refresh Windows' icon cache.

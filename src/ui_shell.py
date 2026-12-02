@@ -14,7 +14,7 @@ import theme as T
 from ui_atmosphere import Atmosphere
 import ui_kit as K
 from ui_dialogs import DialogsMixin
-from ui_inputs import Pill
+from ui_inputs import Pill, Select
 
 try:
     from PIL import ImageTk
@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover
 
 APP_VERSION = '2.0.0'
 SLIDE_PIXELS = 24
-SLIDE_SECONDS = 1.0           # 1000ms fluid transition when animations are enabled
+SLIDE_SECONDS = 0.22          # 220ms silky page glide when animations are enabled
 COMPACT_BELOW = 1040          # window width (device-independent px) under which the sidebar collapses to icons
 SCROLL_STEP_MS = 16
 
@@ -99,9 +99,10 @@ class NavButton(tk.Canvas):
         self.theme, self.text, self.icon, self.command = theme, text, icon, command
         self.selected = self.compact = self._hover = self._focus = False
         self._cw, self._ch = theme.px(196), theme.px(44)
+        self._draw_sig = None
         super().__init__(parent, width=self._cw, height=self._ch, bd=0, highlightthickness=0, takefocus=1, cursor='hand2')
         self._bg_photo = None
-        self._atmo_redraw = self._draw
+        self._atmo_redraw = lambda: self._draw(force=True)
         theme.bind(self, bg='BG')
         theme.register(self)
         self._tip = K.Tooltip(self, tip or text, theme) if tip else None
@@ -116,13 +117,18 @@ class NavButton(tk.Canvas):
         self._draw()
 
     def _set(self, hover=None, focus=None):
-        if hover is not None:
+        changed = False
+        if hover is not None and hover != self._hover:
             self._hover = hover
-        if focus is not None:
+            changed = True
+        if focus is not None and focus != self._focus:
             self._focus = focus
-        self._draw()
+            changed = True
+        if changed:
+            self._draw()
 
     def _click(self, event):
+        self.theme.notify_interaction(self)
         if 0 <= event.x <= self._cw and 0 <= event.y <= self._ch:
             self.command()
 
@@ -146,49 +152,57 @@ class NavButton(tk.Canvas):
             self._draw()
 
     def restyle(self):
-        self._draw()
+        self._draw(force=True)
 
-    def _draw(self):
+    def _draw(self, force=False):
         try:
-            self.delete('all')
             theme, p = self.theme, self.theme.p
             width, height = max(self._cw, 20), max(self._ch, 20)
-            super().configure(bg=p['BG'])
             atmo = theme.atmosphere
+            atmo_sig = atmo.signature(self) if (atmo is not None and atmo.enabled) else None
+            sig = (width, height, self.selected, self.compact, self._hover, self._focus, self.text, self.icon, theme.mode, atmo_sig)
+            if not force and sig == self._draw_sig:
+                return
+            self._draw_sig = sig
+            super().configure(bg=p['BG'])
             crop = atmo.crop_for(self, width, height) if (atmo is not None and atmo.enabled and ImageTk is not None) else None
-            if crop is not None:
-                self._bg_photo = ImageTk.PhotoImage(crop, master=self)
-                self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
-            if self.selected:
-                fill = p['ACCENT_SOFT']
-                ink = p['ACCENT']
-                border = T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.42)
-            elif self._hover:
-                fill = p['CARD']
-                ink = p['TEXT']
-                border = p['BORDER']
-            else:
-                fill = p['BG']
-                ink = p['TEXT2']
-                border = None
-            if self._focus:
-                border = p['ACCENT']
-            if fill != p['BG'] or border:
-                K.draw_round(self, theme, width, height, theme.px(10), fill, border, p['BG'])
-            size = theme.px(18)
-            if self.compact:
-                icons.draw(self, self.icon, width / 2.0, height / 2.0, size, ink, surface=fill)
-            else:
-                icons.draw(self, self.icon, theme.px(24), height / 2.0, size, ink, surface=fill)
-                self.create_text(theme.px(46), height / 2.0, text=self.text, anchor='w', fill=ink, font=theme.font('body_b' if self.selected else 'body'))
-            if self.selected:
-                bar_h = theme.px(20)
-                K.draw_round(self, theme, theme.px(3), bar_h, theme.px(1), p['ACCENT'], None, fill, tag='bar')
-                self.move('bar', theme.px(2), (height - bar_h) / 2.0)
-                if not self.compact:
-                    dot_r = theme.px(3)
-                    cx, cy = width - theme.px(14), height / 2.0
-                    self.create_oval(cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r, fill=p['ACCENT'], outline='')
+            K.swap_begin(self)
+            try:
+                if crop is not None:
+                    self._bg_photo = ImageTk.PhotoImage(crop, master=self)
+                    self.create_image(0, 0, image=self._bg_photo, anchor='nw', tags=('bg',))
+                if self.selected:
+                    fill = p['ACCENT_SOFT']
+                    ink = p['ACCENT']
+                    border = T.mix(p['ACCENT_SOFT'], p['ACCENT'], 0.50)
+                elif self._hover:
+                    fill = p['CARD_HI']
+                    ink = p['TEXT']
+                    border = p['BORDER_HI']
+                else:
+                    fill = p['BG']
+                    ink = p['TEXT2']
+                    border = None
+                if self._focus:
+                    border = p['ACCENT']
+                if fill != p['BG'] or border:
+                    K.draw_round(self, theme, width, height, theme.px(10), fill, border, p['BG'])
+                size = theme.px(18)
+                if self.compact:
+                    icons.draw(self, self.icon, width / 2.0, height / 2.0, size, ink, surface=fill)
+                else:
+                    icons.draw(self, self.icon, theme.px(24), height / 2.0, size, ink, surface=fill)
+                    self.create_text(theme.px(46), height / 2.0, text=self.text, anchor='w', fill=ink, font=theme.font('body_b' if self.selected else 'body'))
+                if self.selected:
+                    bar_h = theme.px(20)
+                    K.draw_round(self, theme, theme.px(3), bar_h, theme.px(1), p['ACCENT'], None, fill, tag='bar')
+                    self.move('bar', theme.px(2), (height - bar_h) / 2.0)
+                    if not self.compact:
+                        dot_r = theme.px(3)
+                        cx, cy = width - theme.px(14), height / 2.0
+                        self.create_oval(cx - dot_r, cy - dot_r, cx + dot_r, cy + dot_r, fill=p['ACCENT'], outline='')
+            finally:
+                K.swap_end(self)
         except tk.TclError:
             pass
 
@@ -213,12 +227,30 @@ class ModernUI(DialogsMixin):
         self._toast_job = None
         self._scrollables = set()
         self._scroll_state = {}
+        self._scroll_frac = {}
+        self._drag_scroll = None
+        self._suppress_drag_click_until = 0.0
+        self.theme.set_animations_enabled(self.animations_enabled)
+        self.theme.set_drag_suppressed(self.was_drag_scrolled)
         self._window_visible = True
+        self._was_iconic = False
         self._compact = None
         self._compact_job = None
         self._transitions_ready = False
         self._logo_photo = None
+        self._continuity_img = None
+        self._continuity_photo = None
+        self._continuity_layer = None
+        self._alpha_safety_job = None
         self._win_hicons = []
+        self._mode_pill_sig = None
+        self._conn_sig = None
+        self._lighting_btn_sig = None
+        self._title_sig = None
+        self._brand_sig = None
+        self._nav_cap_sig = None
+        self._logo_sig = None
+        self._chrome_sig = None
         self.status_text = tk.StringVar(master=app, value='Ready')
         self.connection_text = tk.StringVar(master=app, value='Checking controller…')
         self.engine_level = 'ok'
@@ -241,6 +273,11 @@ class ModernUI(DialogsMixin):
         theme.bind(root, bg='BG')
         self.atmosphere = Atmosphere(self)
         theme.atmosphere = self.atmosphere
+        try:
+            self.atmosphere.enabled = True
+            self.atmosphere._ensure_field(width, height, height)
+        except Exception:
+            pass
         self._create_app_vars()
         shell = tk.Canvas(root, bd=0, highlightthickness=0)
         theme.bind(shell, bg='BG')
@@ -262,19 +299,24 @@ class ModernUI(DialogsMixin):
         root.bind_all('<MouseWheel>', self._on_wheel, add='+')
         root.bind_all('<Button-4>', lambda e: self._on_wheel(e, -1), add='+')
         root.bind_all('<Button-5>', lambda e: self._on_wheel(e, 1), add='+')
+        root.bind_all('<ButtonPress-1>', self._drag_press, add='+')
+        root.bind_all('<B1-Motion>', self._drag_motion, add='+')
+        root.bind_all('<ButtonRelease-1>', self._drag_release, add='+')
+        root.bind('<FocusOut>', lambda _e: self._drag_cancel(), add='+')
         shell.bind('<Configure>', self._on_root_configure, add='+')
         root.bind('<Map>', lambda e: self._set_visible(True, e), add='+')
         root.bind('<Unmap>', lambda e: self._set_visible(False, e), add='+')
         self.refresh_connection()
+        self._apply_compact(width, relayout=False)
         self._layout_shell(width, height)
         self.show_page('Home')
-        self.atmosphere.set_enabled(True)
+        self.atmosphere.run_now(force=True)
         self.update_lighting_button()
         self._update_theme_button()
         self.style_titlebar(root)
         self._apply_window_icon(root)
         root.after(120, self._enable_transitions)
-        root.after(25, self._prebuild)
+        root.after(15, self._prebuild)
 
     def _create_app_vars(self):
         app = self.app
@@ -327,23 +369,32 @@ class ModernUI(DialogsMixin):
         self.title_var.trace_add('write', lambda *_: self._draw_topbar_titles())
         self.subtitle_var.trace_add('write', lambda *_: self._draw_topbar_titles())
 
-        self.theme_button = K.RButton(parent, theme, '', self._toggle_theme, kind='icon', icon='sun', surface='BG', tooltip='Switch between dark and light mode')
+        self.theme_button = K.RButton(parent, theme, '', self._toggle_theme, kind='secondary', icon='sun', width=36, surface='BG', tooltip='Switch between dark and light mode')
         self.lighting_button = K.RButton(parent, theme, 'Lighting on', self.app.toggle_lighting, kind='chip', icon='power', surface='BG', selected=True, tooltip='Turn the keyboard backlight on or off')
         self.mode_pill = Pill(parent, theme, 'Static · #815CFF', 'ACCENT', 'ACCENT_SOFT', 'BG', dot=True, border='BORDER')
 
-    def _draw_topbar_titles(self):
+    def _draw_topbar_titles(self, force=False):
         try:
             canvas, theme, p = self.title_canvas, self.theme, self.theme.p
-            canvas.delete('all')
             w = max(40, int(canvas.winfo_width()))
             h = max(40, int(canvas.winfo_height()))
+            t_txt, s_txt = self.title_var.get(), self.subtitle_var.get()
             atmo = theme.atmosphere
+            atmo_sig = atmo.signature(canvas) if (atmo is not None and atmo.enabled) else None
+            sig = (w, h, t_txt, s_txt, theme.mode, atmo_sig)
+            if not force and sig == self._title_sig:
+                return
+            self._title_sig = sig
             crop = atmo.crop_for(canvas, w, h) if (atmo is not None and atmo.enabled and ImageTk is not None) else None
-            if crop is not None:
-                self._title_bg_photo = ImageTk.PhotoImage(crop, master=canvas)
-                canvas.create_image(0, 0, image=self._title_bg_photo, anchor='nw', tags=('bg',))
-            canvas.create_text(0, theme.px(12), text=self.title_var.get(), anchor='nw', fill=p['TEXT'], font=theme.font('h1'))
-            canvas.create_text(0, theme.px(37), text=self.subtitle_var.get(), anchor='nw', fill=p['TEXT2'], font=theme.font('small'))
+            K.swap_begin(canvas)
+            try:
+                if crop is not None:
+                    self._title_bg_photo = ImageTk.PhotoImage(crop, master=canvas)
+                    canvas.create_image(0, 0, image=self._title_bg_photo, anchor='nw', tags=('bg',))
+                canvas.create_text(0, theme.px(12), text=t_txt, anchor='nw', fill=p['TEXT'], font=theme.font('h1'))
+                canvas.create_text(0, theme.px(37), text=s_txt, anchor='nw', fill=p['TEXT2'], font=theme.font('small'))
+            finally:
+                K.swap_end(canvas)
         except tk.TclError:
             pass
 
@@ -359,14 +410,17 @@ class ModernUI(DialogsMixin):
     def _draw_tx_bar(self, progress):
         try:
             c, p = self.tx_bar, self.theme.p
-            c.delete('all')
             w = max(2, int(c.winfo_width()))
             h = max(2, int(c.winfo_height()))
-            c.create_rectangle(0, 0, w, h, fill=p['BORDER'], outline='')
-            if progress is not None and 0.0 < progress < 1.0:
-                span = max(80, int(w * 0.28))
-                x0 = int((w + span) * K.ease_out_expo(progress)) - span
-                c.create_rectangle(max(0, x0), 0, min(w, x0 + span), h, fill=p['ACCENT'], outline='')
+            K.swap_begin(c)
+            try:
+                c.create_rectangle(0, 0, w, h, fill=p['BORDER'], outline='')
+                if progress is not None and 0.0 < progress < 1.0:
+                    span = max(80, int(w * 0.28))
+                    x0 = int((w + span) * K.ease_out_expo(progress)) - span
+                    c.create_rectangle(max(0, x0), 0, min(w, x0 + span), h, fill=p['ACCENT'], outline='')
+            finally:
+                K.swap_end(c)
         except tk.TclError:
             pass
 
@@ -400,8 +454,42 @@ class ModernUI(DialogsMixin):
             button = NavButton(shell, theme, label_text, _icon, (lambda n=key: self.show_page(n)), tip=tip)
             self.nav_buttons[key] = button
 
-        # Compact hardware telemetry footer card inside the rail
-        self.status_card = K.Card(shell, theme, surface='BG', fill='CARD_SUB', border='BORDER', radius=10, pad=10, hoverable=True)
+        # Compact bottom-corner device selector & connection card inside the sidebar
+        self.status_card = K.Card(shell, theme, surface='BG', fill='CARD_SUB', border='BORDER', radius=10, pad=10, hoverable=False)
+        self.dev_head = K.frame(theme, self.status_card.body, 'CARD_SUB')
+        self.dev_head.pack(fill='x')
+        self.dev_caption = K.label(theme, self.dev_head, 'KEYBOARD DEVICE', 'caption', 'TEXT3', 'CARD_SUB', anchor='w')
+        self.dev_caption.pack(side='left', fill='x', expand=True)
+        self.dev_refresh_btn = K.RButton(
+            self.dev_head,
+            theme,
+            '',
+            lambda: self.app.refresh_devices(async_mode=True),
+            kind='icon',
+            icon='refresh',
+            size='small',
+            surface='CARD_SUB',
+            tooltip='Refresh keyboard device detection',
+        )
+        self.dev_refresh_btn.pack(side='right')
+
+        self.device_var = tk.StringVar(master=self.root, value='Detecting…')
+        self._device_id_by_label = {}
+        self.device_select = Select(
+            self.status_card.body,
+            theme,
+            ['Detecting…'],
+            self.device_var,
+            command=self._on_device_selected,
+            surface='CARD_SUB',
+            width=176,
+            placeholder='No compatible device',
+            max_rows=6,
+            tooltip='Select active RGB keyboard device',
+            direction='up',
+        )
+        self.device_select.pack(fill='x', pady=(theme.px(6), theme.px(6)))
+
         self.status_box = K.frame(theme, self.status_card.body, 'CARD_SUB')
         self.status_box.pack(fill='x')
         self.status_dot = tk.Canvas(self.status_box, width=theme.px(12), height=theme.px(12), bd=0, highlightthickness=0)
@@ -413,23 +501,31 @@ class ModernUI(DialogsMixin):
         self.status_label.pack(side='left', padx=(theme.px(8), 0))
         self.status_sub = K.label(theme, self.status_card.body, 'CLEVO Engine', 'caption', 'TEXT3', 'CARD_SUB', anchor='w')
         self.status_sub.pack(fill='x', pady=(theme.px(3), 0))
-        for w in (self.status_card, self.status_card.body, self.status_box, self.status_dot, self.status_label, self.status_sub):
+        for w in (self.status_box, self.status_dot, self.status_label, self.status_sub):
             w.configure(cursor='hand2')
             w.bind('<ButtonRelease-1>', lambda _e: self.show_page('Settings'), add='+')
-        K.Tooltip(self.status_card, 'Hardware controller status — click to open Settings', theme)
+        self._device_tip = K.Tooltip(self.status_card, 'Detected hardware target and status', theme)
         self._draw_status_dot()
+        self.refresh_device_selector()
 
     def _draw_chrome_lines(self):
         try:
             shell, theme, p = self.shell, self.theme, self.theme.p
-            shell.delete('chrome')
             w = max(200, int(self._shell_size[0] or shell.winfo_width() or 1200))
             h = max(200, int(self._shell_size[1] or shell.winfo_height() or 800))
             side_w = self._side_w
-            shell.create_line(side_w, 0, side_w, h, fill=p['BORDER'], width=1, tags=('chrome',))
-            pad_x = theme.px(14)
-            shell.create_line(pad_x, theme.px(72), max(pad_x + 4, side_w - pad_x), theme.px(72), fill=p['BORDER'], width=1, tags=('chrome',))
-            shell.tag_raise('chrome')
+            sig = (w, h, side_w, p['BORDER'], theme.mode)
+            if sig == self._chrome_sig and shell.find_withtag('chrome'):
+                return
+            self._chrome_sig = sig
+            K.swap_begin(shell, scope='chrome', old_tag='_old_chrome', clear_tags=('chrome',))
+            try:
+                shell.create_line(side_w, 0, side_w, h, fill=p['BORDER'], width=1, tags=('chrome',))
+                pad_x = theme.px(14)
+                shell.create_line(pad_x, theme.px(72), max(pad_x + 4, side_w - pad_x), theme.px(72), fill=p['BORDER'], width=1, tags=('chrome',))
+                shell.tag_raise('chrome')
+            finally:
+                K.swap_end(shell, '_old_chrome')
         except tk.TclError:
             pass
 
@@ -501,8 +597,11 @@ class ModernUI(DialogsMixin):
             nav_y += btn_step
 
         status_w = max(theme.px(44), side_w - theme.px(24))
-        status_h = max(theme.px(34 if compact else 60), int(self.status_card.winfo_reqheight()))
-        self.status_card.place(x=theme.px(12), y=max(nav_y + theme.px(8), h - theme.px(14) - status_h), width=status_w)
+        self.status_card.place(x=theme.px(12), y=0, width=status_w, height='')
+        self.status_card.update_idletasks()
+        self.status_card.update_idletasks()
+        status_h = max(theme.px(34 if compact else 88), int(self.status_card.winfo_reqheight()))
+        self.status_card.place(x=theme.px(12), y=max(nav_y + theme.px(8), h - theme.px(14) - status_h), width=status_w, height=status_h)
 
         self._position_topbar(w)
         self.tx_bar.place(x=vx, y=bar_h, width=vw, height=tx_h)
@@ -510,45 +609,65 @@ class ModernUI(DialogsMixin):
         if self._current is not None and self._current.frame is not None:
             self._current.frame.place(x=vx, y=vy, width=vw, height=vh)
 
-    def _draw_brand_text(self):
+    def _draw_brand_text(self, force=False):
         try:
             c, theme, p = self.brand_text, self.theme, self.theme.p
-            c.delete('all')
             c.configure(bg=p['BG'])
             w, h = max(40, int(c.winfo_width())), max(24, int(c.winfo_height()))
             atmo = theme.atmosphere
+            atmo_sig = atmo.signature(c) if (atmo is not None and atmo.enabled) else None
+            sig = (w, h, theme.mode, atmo_sig)
+            if not force and sig == self._brand_sig:
+                return
+            self._brand_sig = sig
             crop = atmo.crop_for(c, w, h) if (atmo is not None and atmo.enabled and ImageTk is not None) else None
-            if crop is not None:
-                self._brand_bg_photo = ImageTk.PhotoImage(crop, master=c)
-                c.create_image(0, 0, image=self._brand_bg_photo, anchor='nw', tags=('bg',))
-            c.create_text(0, theme.px(2), text='G6 KF RGB', anchor='nw', fill=p['TEXT'], font=theme.font('h3'))
-            c.create_text(0, theme.px(20), text='COMMAND CENTER', anchor='nw', fill=p['ACCENT'], font=theme.font('caption'))
+            K.swap_begin(c)
+            try:
+                if crop is not None:
+                    self._brand_bg_photo = ImageTk.PhotoImage(crop, master=c)
+                    c.create_image(0, 0, image=self._brand_bg_photo, anchor='nw', tags=('bg',))
+                c.create_text(0, theme.px(2), text='G6 KF RGB', anchor='nw', fill=p['TEXT'], font=theme.font('h3'))
+                c.create_text(0, theme.px(20), text='COMMAND CENTER', anchor='nw', fill=p['ACCENT'], font=theme.font('caption'))
+            finally:
+                K.swap_end(c)
         except tk.TclError:
             pass
 
-    def _draw_nav_caption(self):
+    def _draw_nav_caption(self, force=False):
         try:
             c, theme, p = self.nav_caption, self.theme, self.theme.p
-            c.delete('all')
             c.configure(bg=p['BG'])
             w, h = max(40, int(c.winfo_width())), max(14, int(c.winfo_height()))
             atmo = theme.atmosphere
+            atmo_sig = atmo.signature(c) if (atmo is not None and atmo.enabled) else None
+            sig = (w, h, theme.mode, atmo_sig)
+            if not force and sig == self._nav_cap_sig:
+                return
+            self._nav_cap_sig = sig
             crop = atmo.crop_for(c, w, h) if (atmo is not None and atmo.enabled and ImageTk is not None) else None
-            if crop is not None:
-                self._caption_bg_photo = ImageTk.PhotoImage(crop, master=c)
-                c.create_image(0, 0, image=self._caption_bg_photo, anchor='nw', tags=('bg',))
-            c.create_text(0, h / 2.0, text='CONTROL', anchor='w', fill=p['TEXT3'], font=theme.font('caption'))
+            K.swap_begin(c)
+            try:
+                if crop is not None:
+                    self._caption_bg_photo = ImageTk.PhotoImage(crop, master=c)
+                    c.create_image(0, 0, image=self._caption_bg_photo, anchor='nw', tags=('bg',))
+                c.create_text(0, h / 2.0, text='CONTROL', anchor='w', fill=p['TEXT3'], font=theme.font('caption'))
+            finally:
+                K.swap_end(c)
         except tk.TclError:
             pass
 
-    def _draw_logo(self):
+    def _draw_logo(self, force=False):
         """Render the official G6 app icon cleanly composited onto the live wave background."""
         try:
             canvas, theme, p = self.logo, self.theme, self.theme.p
-            canvas.delete('all')
             side = theme.px(38)
             canvas.configure(bg=p['BG'])
             atmo = theme.atmosphere
+            atmo_sig = atmo.signature(canvas) if (atmo is not None and atmo.enabled) else None
+            sig = (side, theme.mode, atmo_sig)
+            if not force and sig == self._logo_sig:
+                return
+            self._logo_sig = sig
             crop = atmo.crop_for(canvas, side, side) if (atmo is not None and atmo.enabled and ImageTk is not None) else None
             photo = None
             icon_64 = os.path.join(self.app.ICON_DIR, 'g6kf_icon_64.png') if hasattr(self.app, 'ICON_DIR') else ''
@@ -562,30 +681,37 @@ class ModernUI(DialogsMixin):
                     photo = ImageTk.PhotoImage(comp, master=canvas)
                 except Exception:
                     photo = None
-            if photo is not None:
-                self._logo_photo = photo
-                canvas.create_image(0, 0, image=photo, anchor='nw')
-            else:
-                if crop is not None:
-                    self._logo_photo = ImageTk.PhotoImage(crop, master=canvas)
-                    canvas.create_image(0, 0, image=self._logo_photo, anchor='nw')
-                K.draw_round(canvas, theme, side, side, theme.px(10), p['ACCENT'], None, p['BG'])
-                canvas.create_text(side / 2.0, side / 2.0, text='G6', fill=p['ACCENT_TEXT'], font=theme.font('body_b'))
+            K.swap_begin(canvas)
+            try:
+                if photo is not None:
+                    self._logo_photo = photo
+                    canvas.create_image(0, 0, image=photo, anchor='nw')
+                else:
+                    if crop is not None:
+                        self._logo_photo = ImageTk.PhotoImage(crop, master=canvas)
+                        canvas.create_image(0, 0, image=self._logo_photo, anchor='nw')
+                    K.draw_round(canvas, theme, side, side, theme.px(10), p['ACCENT'], None, p['BG'])
+                    canvas.create_text(side / 2.0, side / 2.0, text='G6', fill=p['ACCENT_TEXT'], font=theme.font('body_b'))
+            finally:
+                K.swap_end(canvas)
         except tk.TclError:
             pass
 
     def _draw_status_dot(self):
         try:
             canvas, theme, p = self.status_dot, self.theme, self.theme.p
-            canvas.delete('all')
             colour = {'ok': p['OK'], 'warn': p['WARN'], 'error': p['ERROR']}.get(self.engine_level, p['OK'])
             size = theme.px(12)
-            photo = theme.circle(theme.px(9), colour)
-            if photo is not None:
-                canvas.create_image((size - theme.px(9)) / 2.0, (size - theme.px(9)) / 2.0, image=photo, anchor='nw')
-                canvas._dot = photo
-            else:
-                canvas.create_oval(2, 2, size - 2, size - 2, fill=colour, outline='')
+            K.swap_begin(canvas)
+            try:
+                photo = theme.circle(theme.px(9), colour)
+                if photo is not None:
+                    canvas.create_image((size - theme.px(9)) / 2.0, (size - theme.px(9)) / 2.0, image=photo, anchor='nw')
+                    canvas._dot = photo
+                else:
+                    canvas.create_oval(2, 2, size - 2, size - 2, fill=colour, outline='')
+            finally:
+                K.swap_end(canvas)
         except tk.TclError:
             pass
 
@@ -608,7 +734,7 @@ class ModernUI(DialogsMixin):
         self._compact_job = self.root.after(70, lambda w=event.width: self._apply_compact(w))
         self.atmosphere.schedule(60)
 
-    def _apply_compact(self, width=None):
+    def _apply_compact(self, width=None, relayout=True):
         self._compact_job = None
         try:
             if self.root.state() == 'iconic':
@@ -626,37 +752,169 @@ class ModernUI(DialogsMixin):
         for button in self.nav_buttons.values():
             button.set_compact(compact)
         if compact:
+            self.dev_head.pack_forget()
+            self.device_select.pack_forget()
             self.status_label.pack_forget()
             self.status_sub.pack_forget()
         else:
+            self.dev_head.pack(fill='x', before=self.status_box)
+            self.device_select.pack(fill='x', pady=(theme.px(6), theme.px(6)), before=self.status_box)
             self.status_label.pack(side='left', padx=(theme.px(8), 0))
             self.status_sub.pack(fill='x', pady=(theme.px(3), 0))
-        self._layout_shell()
-        if self.atmosphere.enabled:
-            self.atmosphere.run_now()
+        if relayout:
+            self._layout_shell()
+            if self.atmosphere.enabled:
+                self.atmosphere.run_now()
+
+    def capture_restore_snapshot(self):
+        """Capture a lightweight in-memory image of the live shell before hiding for zero-flash continuity."""
+        if os.name != 'nt' or ctypes is None or ImageTk is None:
+            return
+        try:
+            if not self.root.winfo_exists() or self.root.state() != 'normal' or not self.shell.winfo_viewable():
+                return
+            self.shell.update_idletasks()
+            w, h = int(self.shell.winfo_width()), int(self.shell.winfo_height())
+            if w < 100 or h < 100:
+                return
+            from ctypes import wintypes
+            hwnd = wintypes.HWND(self.shell.winfo_id())
+            user32 = ctypes.WinDLL('user32', use_last_error=True)
+            gdi32 = ctypes.WinDLL('gdi32', use_last_error=True)
+            hdc_win = user32.GetDC(hwnd)
+            if not hdc_win:
+                return
+            try:
+                hdc_mem = gdi32.CreateCompatibleDC(hdc_win)
+                hbmp = gdi32.CreateCompatibleBitmap(hdc_win, w, h)
+                old = gdi32.SelectObject(hdc_mem, hbmp)
+                ok = user32.PrintWindow(hwnd, hdc_mem, 2) or user32.PrintWindow(hwnd, hdc_mem, 0)
+                if ok:
+                    class BITMAPINFOHEADER(ctypes.Structure):
+                        _fields_ = [
+                            ('biSize', wintypes.DWORD),
+                            ('biWidth', wintypes.LONG),
+                            ('biHeight', wintypes.LONG),
+                            ('biPlanes', wintypes.WORD),
+                            ('biBitCount', wintypes.WORD),
+                            ('biCompression', wintypes.DWORD),
+                            ('biSizeImage', wintypes.DWORD),
+                            ('biXPelsPerMeter', wintypes.LONG),
+                            ('biYPelsPerMeter', wintypes.LONG),
+                            ('biClrUsed', wintypes.DWORD),
+                            ('biClrImportant', wintypes.DWORD),
+                        ]
+                    bmi = BITMAPINFOHEADER()
+                    bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+                    bmi.biWidth = w
+                    bmi.biHeight = -h
+                    bmi.biPlanes = 1
+                    bmi.biBitCount = 32
+                    buf = (ctypes.c_ubyte * (w * h * 4))()
+                    if gdi32.GetDIBits(hdc_mem, hbmp, 0, h, buf, ctypes.byref(bmi), 0):
+                        img = Image.frombuffer('RGBA', (w, h), bytes(buf), 'raw', 'BGRA', 0, 1).convert('RGB')
+                        # Guard against storing an uncomposited all-black capture
+                        if max(img.getpixel((w // 2, h // 2)) + img.getpixel((min(w - 1, 90), min(h - 1, 120)))) > 8:
+                            self._continuity_img = (w, h, img)
+                gdi32.SelectObject(hdc_mem, old)
+                gdi32.DeleteObject(hbmp)
+                gdi32.DeleteDC(hdc_mem)
+            finally:
+                user32.ReleaseDC(hwnd, hdc_win)
+        except Exception:
+            pass
+
+    def _show_continuity_overlay(self):
+        snap = self._continuity_img
+        if snap is None or ImageTk is None:
+            return
+        try:
+            sw, sh = int(self.shell.winfo_width()), int(self.shell.winfo_height())
+            iw, ih, img = snap
+            if abs(sw - iw) > 2 or abs(sh - ih) > 2 or sw < 100 or sh < 100:
+                return
+            layer = self._continuity_layer
+            if layer is None or not layer.winfo_exists():
+                layer = tk.Canvas(self.shell, bd=0, highlightthickness=0, bg=self.theme.p['BG'])
+                self._continuity_layer = layer
+            photo = ImageTk.PhotoImage(img, master=layer)
+            self._continuity_photo = photo
+            K.swap_begin(layer)
+            layer.create_image(0, 0, image=photo, anchor='nw')
+            K.swap_end(layer)
+            layer.place(x=0, y=0, relwidth=1, relheight=1)
+            layer.lift()
+            layer.update_idletasks()
+        except Exception:
+            self._clear_continuity_overlay()
+
+    def _clear_continuity_overlay(self):
+        layer, self._continuity_layer = self._continuity_layer, None
+        self._continuity_photo = None
+        if layer is not None:
+            try:
+                layer.destroy()
+            except tk.TclError:
+                pass
+
+    def prepare_for_restore(self):
+        """Synchronously prepare atmosphere, active preview and layout before window presentation."""
+        self._window_visible = True
+        self._was_iconic = False
+        if hasattr(self.app, 'animator'):
+            self.app.animator.set_preview_visible(True)
+        try:
+            self._apply_compact(relayout=False)
+            if self.atmosphere.enabled:
+                self.atmosphere.run_now(skip_redraw=False, force=False)
+            if self._current is not None:
+                self._current.refresh_keyboard()
+                self._refresh_captions()
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+        self._clear_continuity_overlay()
 
     def _set_visible(self, visible, event=None):
         if event is not None and getattr(event, 'widget', None) is not self.root:
             return
-        if visible:
+        if not visible:
+            self._window_visible = False
+            if hasattr(self.app, 'animator'):
+                self.app.animator.set_preview_visible(False)
             try:
                 if hasattr(self.root, 'state') and self.root.state() == 'iconic':
-                    return
+                    self._was_iconic = True
             except tk.TclError:
                 pass
-        self._window_visible = visible
-        if visible:
-            try:
-                self._apply_compact()
-                if self.atmosphere.enabled:
-                    self.atmosphere.run_now()
-            except tk.TclError:
-                pass
-            if self._current is not None:
-                self._current.refresh_keyboard()
+            return
+        try:
+            if hasattr(self.root, 'state') and self.root.state() == 'iconic':
+                return
+        except tk.TclError:
+            pass
+        self.prepare_for_restore()
+        try:
+            self.root.attributes('-alpha', 1.0)
+        except tk.TclError:
+            pass
 
     # =========================================================================== pages
+    def open_effect(self, effect_id):
+        """Navigate directly to `effect_id` in Effects Studio, clearing conflicting filters and scrolling it into view."""
+        self.theme.notify_interaction(None)
+        if not effect_id or effect_id not in self.app.effect_by_id:
+            self.show_page('Effects')
+            return False
+        effects = self.effects
+        effects.ensure_built()
+        effects.prepare_for_effect(effect_id)
+        self.show_page('Effects')
+        effects.scroll_to_effect(effect_id)
+        return True
+
     def show_page(self, name):
+        self.theme.notify_interaction(None)
         if name not in self.pages:
             return
         page = self.pages[name]
@@ -685,10 +943,16 @@ class ModernUI(DialogsMixin):
         h = max(300, int(self._shell_size[1] or self.shell.winfo_height() or 800))
         page.frame.place(x=vx, y=vy, width=max(120, w - vx), height=max(120, h - vy))
         page.set_slide_offset(self.theme.px(SLIDE_PIXELS) if animate else 0)
-        if self.atmosphere.enabled:
+        try:
+            page.frame.update_idletasks()
+        except tk.TclError:
+            pass
+        if self.atmosphere.enabled and page.frame is not None:
             try:
-                self.root.update_idletasks()
-                self.atmosphere.run_now()
+                self.atmosphere._paint_one_canvas(page.frame, ensure=(self.atmosphere._field is None), force_paint=True)
+                area = getattr(page, 'area', None)
+                if area is not None and getattr(area, 'flow', False):
+                    self.atmosphere._paint_one_canvas(area.canvas, ensure=False, force_paint=True)
             except tk.TclError:
                 pass
         page.on_show()
@@ -731,7 +995,7 @@ class ModernUI(DialogsMixin):
         self._transitions_ready = True
 
     def animations_enabled(self):
-        return bool(self.app.preferences.get('pageTransitions', True))
+        return bool(self.app.preferences.get('pageTransitions', True)) and not K.os_reduced_motion()
 
     def preview_active(self, stage):
         return self._window_visible and self._current is stage.page
@@ -739,33 +1003,180 @@ class ModernUI(DialogsMixin):
     # =========================================================================== scrolling
     def register_scroll(self, canvas):
         self._scrollables.add(canvas)
+        master = getattr(canvas, 'master', None)
+        if hasattr(master, 'set_scroll_cancel'):
+            master.set_scroll_cancel(lambda c=canvas: self._cancel_scroll(c))
 
     def unregister_scroll(self, canvas):
+        self._cancel_scroll(canvas)
         self._scrollables.discard(canvas)
         self._scroll_state.pop(canvas, None)
+        self._scroll_frac.pop(canvas, None)
 
-    def _scroll_target(self, event):
-        widget = None
-        try:
-            widget = self.root.winfo_containing(event.x_root, event.y_root)
-        except (tk.TclError, KeyError, AttributeError, TypeError):
-            widget = None
-        node = widget or getattr(event, 'widget', None)
+    def _cancel_scroll(self, canvas):
+        state = self._scroll_state.get(canvas)
+        if state is None:
+            return
+        job = state.get('job')
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except tk.TclError:
+                pass
+            state['job'] = None
+        state['remaining'] = 0.0
+        state['view'] = None
+
+    def _scroll_chain(self, event=None, start_widget=None):
+        """Return ordered scrollable canvases [innermost, ..., outer] under event or widget."""
+        node = start_widget
+        if node is None and event is not None:
+            try:
+                node = self.root.winfo_containing(event.x_root, event.y_root)
+            except (tk.TclError, KeyError, AttributeError, TypeError):
+                node = None
+            node = node or getattr(event, 'widget', None)
+        chain = []
         while node is not None:
-            if node in self._scrollables:
-                return node
+            if node in self._scrollables and node not in chain:
+                chain.append(node)
             node = getattr(node, 'master', None)
-        return None
+        return chain
+
+    @staticmethod
+    def _canvas_can_scroll(canvas, delta):
+        master = getattr(canvas, 'master', None)
+        if isinstance(master, K.ScrollArea):
+            return master.can_scroll(delta)
+        try:
+            first, last = canvas.yview()
+        except tk.TclError:
+            return False
+        if (float(last) - float(first)) >= 0.999:
+            return False
+        return (float(last) < 0.999) if delta > 0 else (float(first) > 1e-4)
+
+    def _scroll_target(self, event, delta=0):
+        chain = self._scroll_chain(event)
+        if not chain:
+            return None
+        if delta != 0:
+            for c in chain:
+                if self._canvas_can_scroll(c, delta):
+                    return c
+        return chain[0]
 
     def _on_wheel(self, event, direction=None):
-        pixels = direction * 54 if direction is not None else -getattr(event, 'delta', 0) * 0.45
-        if not pixels:
-            return None
-        canvas = self._scroll_target(event)
+        if Select.wheel_at(event, direction):
+            return 'break'
+        if direction is not None:
+            pixels = float(direction) * 54.0
+        else:
+            raw_delta = float(getattr(event, 'delta', 0))
+            if not raw_delta:
+                return None
+            pixels = -raw_delta * 0.45
+        canvas = self._scroll_target(event, pixels)
         if canvas is None:
             return None
-        self._smooth_scroll(canvas, pixels)
+        # Fractional touchpad accumulator keeps precision micro-gestures silky smooth
+        acc = self._scroll_frac.get(canvas, 0.0) + pixels
+        whole = int(round(acc)) if abs(acc) >= 1.0 else 0
+        self._scroll_frac[canvas] = acc - whole
+        if whole:
+            self._smooth_scroll(canvas, whole)
         return 'break'
+
+    def was_drag_scrolled(self):
+        drag = self._drag_scroll
+        if drag is not None and drag.get('active'):
+            return True
+        return time.monotonic() < self._suppress_drag_click_until
+
+    @staticmethod
+    def _is_drag_excluded(widget):
+        cls_skip = (tk.Entry, tk.Text, tk.Spinbox, K.Field, K.Slider, K.Toggle, K.RButton, K.Segmented, K.SlimScrollbar, Select)
+        name_skip = {'ColorWheel', 'SwatchRow', 'NumberField', '_Spin'}
+        node = widget
+        while node is not None:
+            if isinstance(node, cls_skip) or node.__class__.__name__ in name_skip or getattr(node, '_no_drag_scroll', False):
+                return True
+            if isinstance(node, K.ScrollArea):
+                return False
+            node = getattr(node, 'master', None)
+        return False
+
+    def _drag_press(self, event):
+        w = getattr(event, 'widget', None)
+        if w is None or self._is_drag_excluded(w):
+            self._drag_scroll = None
+            return
+        chain = [c for c in self._scroll_chain(start_widget=w) if self._canvas_can_scroll(c, 0)]
+        if not chain:
+            self._drag_scroll = None
+            return
+        self._drag_scroll = {
+            'chain': chain,
+            'canvas': chain[0],
+            'start_y': int(getattr(event, 'y_root', 0)),
+            'last_y': int(getattr(event, 'y_root', 0)),
+            'last_t': time.monotonic(),
+            'vel': 0.0,
+            'active': False,
+        }
+
+    def _drag_motion(self, event):
+        drag = self._drag_scroll
+        if drag is None:
+            return
+        y = int(getattr(event, 'y_root', 0))
+        if not drag['active']:
+            if abs(y - drag['start_y']) < self.theme.px(6):
+                return
+            drag['active'] = True
+            self._suppress_drag_click_until = time.monotonic() + 0.35
+            for c in drag['chain']:
+                self._cancel_scroll(c)
+        dy = drag['last_y'] - y  # moving finger/mouse up -> negative delta -> scroll content down (+dy)
+        now = time.monotonic()
+        dt = max(0.008, now - drag['last_t'])
+        drag['last_y'] = y
+        drag['last_t'] = now
+        if dy == 0:
+            return
+        moved = 0
+        for c in drag['chain']:
+            if self._canvas_can_scroll(c, dy):
+                area = getattr(c, 'master', None)
+                if isinstance(area, K.ScrollArea):
+                    moved = area.scroll_pixels(dy)
+                else:
+                    try:
+                        c.configure(yscrollincrement=1)
+                        before = c.yview()
+                        c.yview_scroll(int(round(dy)), 'units')
+                        moved = dy if c.yview() != before else 0
+                    except tk.TclError:
+                        moved = 0
+                if moved:
+                    drag['canvas'] = c
+                    break
+        if moved:
+            inst_vel = max(-1800.0, min(1800.0, dy / dt))
+            drag['vel'] = drag['vel'] * 0.45 + inst_vel * 0.55
+
+    def _drag_release(self, _event=None):
+        drag, self._drag_scroll = self._drag_scroll, None
+        if drag is not None and drag.get('active'):
+            self._suppress_drag_click_until = time.monotonic() + 0.16
+            vel = drag.get('vel', 0.0)
+            if abs(vel) > 120.0 and (time.monotonic() - drag.get('last_t', 0.0)) < 0.09:
+                c = drag['canvas']
+                if self._canvas_can_scroll(c, vel):
+                    self._smooth_scroll(c, max(-320.0, min(320.0, vel * 0.16)))
+
+    def _drag_cancel(self):
+        self._drag_scroll = None
 
     def _smooth_scroll(self, canvas, pixels):
         state = self._scroll_state.setdefault(canvas, {'remaining': 0.0, 'job': None, 'ready': False})
@@ -872,10 +1283,16 @@ class ModernUI(DialogsMixin):
         self.theme_button.configure(icon='sun' if dark else 'moon')
 
     def set_appearance(self, mode):
+        self.theme.notify_interaction(None)
+        self._mode_pill_sig = None
+        self._conn_sig = None
+        self._lighting_btn_sig = None
         self.theme.apply(mode)
         self.appearance = self.theme.mode
         self._draw_chrome_lines()
         self._update_theme_button()
+        self.refresh_connection()
+        self._refresh_mode_pill()
         self.update_lighting_button()
         self.style_titlebar(self.root)
         for dialog in list(self.dialog_stack):
@@ -915,23 +1332,78 @@ class ModernUI(DialogsMixin):
         except Exception:
             return
 
+    def _on_device_selected(self, label):
+        did = getattr(self, '_device_id_by_label', {}).get(label)
+        if did:
+            self.app.select_device(did)
+
+    def refresh_device_selector(self):
+        if not hasattr(self, 'device_select') or not hasattr(self.app, 'device_manager'):
+            return
+        dm = self.app.device_manager
+        devs = list(dm.devices)
+        selected_id = dm.selected_device_id
+        self._device_id_by_label = {}
+        labels = []
+        selected_lbl = ''
+        for dev in devs:
+            base_name = dev.get('short_name') or dev.get('name') or 'Keyboard'
+            suffix = '' if dev.get('connected', True) else ' (Offline)'
+            lbl = base_name + suffix
+            while lbl in self._device_id_by_label:
+                lbl = f"{base_name} [{dev['id'][:4]}]{suffix}"
+            self._device_id_by_label[lbl] = dev['id']
+            labels.append(lbl)
+            if dev['id'] == selected_id:
+                selected_lbl = lbl
+        if not labels:
+            self.device_select.configure(values=['No compatible device'], state='disabled')
+            self.device_var.set('No compatible device')
+        else:
+            self.device_select.configure(values=labels, state='normal')
+            self.device_var.set(selected_lbl or labels[0])
+        sel = dm.get_selected_device()
+        unsupported = getattr(dm, 'unsupported_devices', ())
+        if sel:
+            tip = f"{sel.get('name', 'Keyboard')} · {sel.get('status', 'Ready')} ({sel.get('zones', 'Single-Zone RGB')}, {sel.get('transport', 'Local')})"
+            if unsupported:
+                tip += f"\nDetected {len(unsupported)} external HID device(s) (not CLEVO RGB compatible)"
+        else:
+            tip = 'No compatible CLEVO/GIGABYTE RGB keyboard detected.'
+        if hasattr(self, '_device_tip'):
+            self._device_tip.text = tip
+
     # =========================================================================== state shown in several places
     def engine_state(self):
         app = self.app
-        found = os.path.isfile(app.ENGINE) and os.path.isfile(os.path.join(app.ENGINE_DIR, 'InsydeDCHU.dll'))
+        assets = app._engine_assets() if hasattr(app, '_engine_assets') else {}
+        found = bool(assets.get('exe_path') and assets.get('dll_path'))
+        sel = app.selected_device() if hasattr(app, 'selected_device') else None
+        if sel is not None and not sel.get('connected', True):
+            return 'error', sel.get('status', 'Disconnected'), f"{sel['name']} · {sel.get('status', 'Disconnected')}"
+        if sel is None and hasattr(app, 'device_manager') and not app.device_manager.devices:
+            return 'error', 'No device', 'No compatible CLEVO/GIGABYTE RGB device detected'
         if found and app.is_admin():
-            return 'ok', 'Ready', 'Ready · administrator access · CLEVO engine found'
+            return 'ok', 'Ready', f"Ready · administrator access · {assets.get('dll_source', 'CLEVO engine')}"
         if found:
-            return 'warn', 'Needs admin', 'Engine found · administrator access is required to control lighting'
-        return 'error', 'Engine missing', 'Engine or required DLL is missing'
+            return 'warn', 'Needs admin', f"Engine ready ({assets.get('dll_source', 'Local')}) · run as administrator for hardware writes"
+        return 'error', 'Engine missing', 'Engine or InsydeDCHU.dll was not found beside the app or in OEM DriverStore'
 
     def refresh_connection(self):
         level, short, long_text = self.engine_state()
         self.engine_level = level
+        sel = self.app.selected_device() if hasattr(self.app, 'selected_device') else None
+        sub = 'Disconnected' if (sel and not sel.get('connected', True)) else (
+            sel.get('zones', 'Single-Zone RGB') if level == 'ok' else ('Elevate to apply' if level == 'warn' else 'Missing / Offline')
+        )
+        sig = (level, short, long_text, sub, self.theme.mode)
+        if sig == self._conn_sig:
+            return
+        self._conn_sig = sig
         self.connection_text.set(long_text)
         try:
             self.status_label.configure(text=short)
-            self.status_sub.configure(text='Admin OK' if level == 'ok' else ('Elevate to apply' if level == 'warn' else 'DLL missing'))
+            self.status_sub.configure(text=sub)
             self._draw_status_dot()
         except (tk.TclError, AttributeError):
             pass
@@ -956,18 +1428,25 @@ class ModernUI(DialogsMixin):
             return
         app = self.app
         if not app.light_on:
-            self.mode_pill.configure(text='Backlight Off', fg='TEXT2', bg='FIELD')
+            sig = ('Backlight Off', 'TEXT2', 'FIELD')
         elif app.active_effect_id and app.active_effect_id in app.effect_by_id:
             effect = app.effect_by_id[app.active_effect_id]
-            self.mode_pill.configure(text='Effect · %s' % effect['name'], fg='OK', bg='OK_SOFT')
+            sig = ('Effect · %s' % effect['name'], 'OK', 'OK_SOFT')
         else:
-            self.mode_pill.configure(text='Static · #%02X%02X%02X' % tuple(app.rgb), fg='ACCENT', bg='ACCENT_SOFT')
+            sig = ('Static · #%02X%02X%02X' % tuple(app.rgb), 'ACCENT', 'ACCENT_SOFT')
+        if sig == self._mode_pill_sig:
+            return
+        self._mode_pill_sig = sig
+        self.mode_pill.configure(text=sig[0], fg=sig[1], bg=sig[2])
         self._position_topbar()
 
     # =========================================================================== contract used by the App (see g6kf_rgb_tray.py)
     def update_lighting_button(self):
         on = bool(self.app.light_on)
-        self.lighting_button.configure(text='Lighting on' if on else 'Lighting off', selected=on)
+        sig = (on, self.theme.mode)
+        if sig != self._lighting_btn_sig:
+            self._lighting_btn_sig = sig
+            self.lighting_button.configure(text='Lighting on' if on else 'Lighting off', selected=on)
         self._refresh_mode_pill()
         self._refresh_captions()
 
@@ -1046,3 +1525,25 @@ class ModernUI(DialogsMixin):
         """Rebuild the effect-specific controls for `effect` (called by App.select_effect_controls)."""
         if self.effects.built:
             self.effects.show_parameters(effect, params)
+
+    def refresh_effect_parameter_visibility(self):
+        if self.effects.built:
+            self.effects.refresh_parameter_visibility()
+
+    def shutdown(self):
+        self._clear_continuity_overlay()
+        for attr in ('_tx', '_compact_job', '_toast_job', '_alpha_safety_job'):
+            job = getattr(self, attr, None)
+            if isinstance(job, dict):
+                job = job.get('job')
+            if job:
+                try:
+                    self.root.after_cancel(job)
+                except (tk.TclError, RuntimeError):
+                    pass
+            setattr(self, attr, None)
+        if getattr(self, 'atmosphere', None) is not None:
+            try:
+                self.atmosphere.set_enabled(False)
+            except Exception:
+                pass

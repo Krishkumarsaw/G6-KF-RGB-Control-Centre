@@ -70,7 +70,7 @@ def _get_master(mode, base_rgb):
         rb_b = Image.new('L', src.size, bb)
         master = Image.merge('RGB', (rb_r, rb_g, rb_b))
     else:
-        master = Image.blend(base_img, src, 0.56)
+        master = Image.blend(base_img, src, 0.74)
 
     _MASTER_CACHE[mode_key] = master
     return master
@@ -136,6 +136,8 @@ class Atmosphere:
         """Register foreground widget bound to background so corner/crop widgets refresh on resize/theme."""
         if getattr(widget, '_atmo_skip', False):
             return
+        if getattr(widget, '_atmo_redraw', None) is not None or getattr(widget, '_atmo_token', None) in ('BG', 'SIDEBAR'):
+            widget._atmo_round = True
         self._widgets.add(widget)
 
     def register_canvas(self, canvas, tag='bg'):
@@ -295,14 +297,16 @@ class Atmosphere:
         origin = self._widget_origin(widget)
         return None if origin is None else (self._field_key, origin)
 
-    def run_now(self, skip_redraw=False):
+    def run_now(self, skip_redraw=False, force=False):
         """Paint/sync fixed canvas layers immediately (used on initial reveal, page switch, resize, theme toggle)."""
         self._cancel_job()
         self._skip_redraw = bool(skip_redraw)
+        self._force_redraw = bool(force)
         try:
             self._run()
         finally:
             self._skip_redraw = False
+            self._force_redraw = False
 
     def _pixel(self, x, y):
         w, h = self._field.size
@@ -314,14 +318,14 @@ class Atmosphere:
         cached = self._photo_cache.get(pkey)
         if cached is not None:
             return pkey, cached
-        if len(self._photo_cache) >= 40:
-            self._photo_cache.clear()
+        while len(self._photo_cache) >= 96:
+            self._photo_cache.pop(next(iter(self._photo_cache)))
         crop = self._safe_crop(x, y, w, h)
         photo = ImageTk.PhotoImage(crop, master=self.ui.root)
         self._photo_cache[pkey] = photo
         return pkey, photo
 
-    def _paint_one_canvas(self, canvas, ensure=True):
+    def _paint_one_canvas(self, canvas, ensure=True, force_paint=False):
         """Ensure stationary canvas layer shows its exact aligned slice of the single cached root field."""
         if not self.enabled or ImageTk is None:
             return
@@ -345,9 +349,14 @@ class Atmosphere:
                 return
             mw, mh = int(main.winfo_width()), int(main.winfo_height())
             cw, ch = int(canvas.winfo_width()), int(canvas.winfo_height())
-            if mw < 50 or mh < 50 or cw < 2 or ch < 2:
+            if mw < 50 or mh < 50:
                 return
-            if not canvas.winfo_viewable() and canvas is not main:
+            if not force_paint and not canvas.winfo_viewable() and canvas is not main:
+                return
+            if (cw < 2 or ch < 2) and force_paint:
+                canvas.update_idletasks()
+                cw, ch = int(canvas.winfo_width()), int(canvas.winfo_height())
+            if cw < 2 or ch < 2:
                 return
             if ensure or self._field is None:
                 self._ensure_field(mw, mh, mh)
@@ -383,6 +392,7 @@ class Atmosphere:
     def _run(self):
         self._job = None
         skip_redraw = getattr(self, '_skip_redraw', False)
+        force_redraw = getattr(self, '_force_redraw', False)
         if not self.enabled:
             return
         root = getattr(self.ui, 'root', None)
@@ -413,14 +423,15 @@ class Atmosphere:
                 try:
                     if not self._inside_main(widget) or not widget.winfo_viewable():
                         continue
-                    if not getattr(widget, '_atmo_round', False):
+                    has_redraw = getattr(widget, '_atmo_redraw', None) is not None
+                    if not getattr(widget, '_atmo_round', False) and not has_redraw:
                         continue
                     x, y = self._origin(widget, main)
                     w, h = int(widget.winfo_width()), int(widget.winfo_height())
                     if w < 2 or h < 2:
                         continue
                     sig = (self._field_key, x, y, w, h)
-                    if getattr(widget, '_atmo_seen', None) != sig:
+                    if force_redraw or getattr(widget, '_atmo_seen', None) != sig:
                         widget._atmo_seen = sig
                         redraw = getattr(widget, '_atmo_redraw', None) or getattr(widget, 'restyle', None)
                         if redraw is not None:

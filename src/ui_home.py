@@ -78,7 +78,7 @@ class HomePage(Page):
         self.pause_button.pack(side='left')
         self.stop_button = K.RButton(controls, theme, 'Stop', self._stop, kind='secondary', icon='stop', size='small', surface='CARD_SUB')
         self.stop_button.pack(side='left', padx=(theme.px(6), 0))
-        K.RButton(controls, theme, 'Effects', lambda: ui.show_page('Effects'), kind='subtle', icon='spark', size='small', surface='CARD_SUB', tooltip='Open Effects Studio').pack(side='right')
+        K.RButton(controls, theme, 'Effects', self._open_active_effect, kind='subtle', icon='spark', size='small', surface='CARD_SUB', tooltip='Jump to the currently active effect in Effects Studio').pack(side='right')
         self._paused = False
 
         fav_head = K.frame(theme, light.body, 'CARD')
@@ -133,8 +133,10 @@ class HomePage(Page):
         if cw >= theme.px(780):
             lw = (cw - gap) * 11 // 20
             rw = cw - gap - lw
-            self.colour_card.place(x=padx, y=y, width=lw)
-            self.light_card.place(x=padx + lw + gap, y=y, width=rw)
+            self.colour_card.place(x=padx, y=y, width=lw, height='')
+            self.light_card.place(x=padx + lw + gap, y=y, width=rw, height='')
+            self.colour_card.update_idletasks()
+            self.light_card.update_idletasks()
             self.colour_card.update_idletasks()
             self.light_card.update_idletasks()
             row_h = max(int(self.colour_card.winfo_reqheight()), int(self.light_card.winfo_reqheight()))
@@ -142,17 +144,20 @@ class HomePage(Page):
             items.append((self.light_card, padx + lw + gap, y, rw, row_h))
             y += row_h + theme.px(14)
         else:
-            self.colour_card.place(x=padx, y=y, width=cw)
+            self.colour_card.place(x=padx, y=y, width=cw, height='')
+            self.colour_card.update_idletasks()
             self.colour_card.update_idletasks()
             lh = int(self.colour_card.winfo_reqheight())
             items.append((self.colour_card, padx, y, cw, lh))
             y += lh + gap
-            self.light_card.place(x=padx, y=y, width=cw)
+            self.light_card.place(x=padx, y=y, width=cw, height='')
+            self.light_card.update_idletasks()
             self.light_card.update_idletasks()
             rh = int(self.light_card.winfo_reqheight())
             items.append((self.light_card, padx, y, cw, rh))
             y += rh + theme.px(14)
-        self.strip.place(x=padx, y=y, width=cw)
+        self.strip.place(x=padx, y=y, width=cw, height='')
+        self.strip.update_idletasks()
         self.strip.update_idletasks()
         sh = int(self.strip.winfo_reqheight())
         items.append((self.strip, padx, y, cw, sh))
@@ -173,13 +178,12 @@ class HomePage(Page):
 
     def _toggle_pause(self):
         app = self.ui.app
-        if not app.active_effect_id:
+        if not app.active_effect_id or not app.light_on:
             return
-        if self._paused:
+        if bool(getattr(app, 'effect_paused', False)):
             app.resume_effect()
         else:
             app.pause_effect()
-        self._paused = not self._paused
         self.refresh_lighting()
 
     def _stop(self):
@@ -192,15 +196,31 @@ class HomePage(Page):
         self.ui.confirm('Exit application', 'Close G6 KF RGB Control Centre? Lighting control and the tray icon will stop.',
                         app.quit_app, yes_text='Exit', danger=True)
 
+    def _open_active_effect(self):
+        app = self.ui.app
+        eid = app.active_effect_id if (app.light_on and app.active_effect_id and app.active_effect_id in app.effect_by_id) else None
+        if eid:
+            self.ui.open_effect(eid)
+        else:
+            self.ui.show_page('Effects')
+
     def _open_effect(self, effect_id):
-        self.ui.show_page('Effects')
-        self.ui.app.start_theme(effect_id=effect_id)
+        app = self.ui.app
+        if effect_id in app.effect_by_id:
+            app.start_theme(effect_id=effect_id)
+            self.ui.open_effect(effect_id)
+        else:
+            self.ui.show_page('Effects')
 
     # ------------------------------------------------------------------ refresh
     def refresh_status(self):
         if not self.built:
             return
         level, short, _long = self.ui.engine_state()
+        sig = (level, short, self.ui.theme.mode)
+        if sig == getattr(self, '_status_sig', None):
+            return
+        self._status_sig = sig
         fg, bg = {'ok': ('OK', 'OK_SOFT'), 'warn': ('WARN', 'WARN_SOFT')}.get(level, ('ERROR', 'ERROR_SOFT'))
         self.engine_pill.configure(text=short, fg=fg, bg=bg)
 
@@ -209,32 +229,48 @@ class HomePage(Page):
             return
         app = self.ui.app
         effect = app.effect_by_id.get(app.active_effect_id) if app.active_effect_id else None
+        if not effect or not app.light_on:
+            self._paused = False
+        else:
+            self._paused = bool(getattr(app, 'effect_paused', self._paused))
+        paused = bool(self._paused)
+        mode = self.ui.theme.mode
+        if not app.light_on:
+            sig = ('off', mode)
+        elif effect:
+            sig = ('effect', effect['id'], paused, mode)
+        else:
+            sig = ('static', _hex_of(app.rgb), int(app.bright.get()), mode)
+        if sig == getattr(self, '_lighting_sig', None):
+            return
+        self._lighting_sig = sig
         if not app.light_on:
             self.state_pill.configure(text='Off', fg='TEXT2', bg='FIELD')
             self.effect_name.configure(text='Backlight is off')
             self.effect_detail.configure(text='Use Lighting in the top command bar to turn it back on.')
         elif effect:
-            if not app.active_effect_id:
-                self._paused = False
-            self.state_pill.configure(text='Paused' if self._paused else 'Running', fg='WARN' if self._paused else 'OK', bg='WARN_SOFT' if self._paused else 'OK_SOFT')
+            self.state_pill.configure(text='Paused' if paused else 'Running', fg='WARN' if paused else 'OK', bg='WARN_SOFT' if paused else 'OK_SOFT')
             self.effect_name.configure(text=effect['name'])
             self.effect_detail.configure(text=effect['description'])
         else:
-            self._paused = False
             self.state_pill.configure(text='Static', fg='ACCENT', bg='ACCENT_SOFT')
             self.effect_name.configure(text='Static colour')
             self.effect_detail.configure(text='#%s at %d%% brightness' % (_hex_of(app.rgb), int(app.bright.get())))
         running = bool(effect) and app.light_on
-        self.pause_button.configure(text='Resume' if self._paused else 'Pause', icon='play' if self._paused else 'pause', state='normal' if running else 'disabled')
+        self.pause_button.configure(text='Resume' if paused else 'Pause', icon='play' if paused else 'pause', state='normal' if running else 'disabled')
         self.stop_button.configure(state='normal' if running else 'disabled')
 
     def refresh_favourites(self):
         if not self.built:
             return
         theme, app = self.ui.theme, self.ui.app
+        favourites = [e for e in app.EFFECTS if e['id'] in app.effect_favorites][:4]
+        sig = tuple(e['id'] for e in favourites)
+        if sig == getattr(self, '_fav_sig', None):
+            return
+        self._fav_sig = sig
         for child in self.fav_box.winfo_children():
             child.destroy()
-        favourites = [e for e in app.EFFECTS if e['id'] in app.effect_favorites][:4]
         if not favourites:
             K.label(theme, self.fav_box, 'Star effects in Effects Studio to pin quick shortcuts here.', 'small', 'TEXT3', 'CARD', anchor='w', justify='left').pack(fill='x', pady=theme.px(4))
             if hasattr(self, 'area'):
@@ -249,8 +285,6 @@ class HomePage(Page):
         if not self.built:
             return
         theme, app = self.ui.theme, self.ui.app
-        for child in self.preset_box.winfo_children():
-            child.destroy()
         names = [n for n in app.preset_recent if n in app.presets]
         for name in sorted(app.preset_favorites):
             if name in app.presets and name not in names:
@@ -259,13 +293,19 @@ class HomePage(Page):
             if name not in names:
                 names.append(name)
         names = names[:3]
+        sig = tuple((name, '#' + str(app.presets[name]).lstrip('#').upper()) for name in names)
+        if sig == getattr(self, '_preset_sig', None):
+            return
+        self._preset_sig = sig
+        for child in self.preset_box.winfo_children():
+            child.destroy()
         if not names:
             K.label(theme, self.preset_box, 'No presets yet. Create one in Presets & Scheduler.', 'small', 'TEXT3', 'CARD', anchor='w').pack(fill='x', pady=theme.px(4))
             if hasattr(self, 'area'):
                 self.area.relayout()
             return
-        for name in names:
-            ListButton(self.preset_box, theme, name, command=lambda n=name: app.apply_preset_named(n), dot='#' + str(app.presets[name]).lstrip('#'), detail='#' + str(app.presets[name]).lstrip('#').upper(), surface='CARD').pack(fill='x')
+        for name, hx in sig:
+            ListButton(self.preset_box, theme, name, command=lambda n=name: app.apply_preset_named(n), dot=hx, detail=hx, surface='CARD').pack(fill='x')
         if hasattr(self, 'area'):
             self.area.relayout()
 

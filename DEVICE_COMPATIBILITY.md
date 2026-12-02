@@ -23,14 +23,14 @@ The underlying backend (`CLEVO_KeyboardColour.exe` + `InsydeDCHU.dll`) targets C
 - Other GIGABYTE **G5 / G6 / G7** series models built on CLEVO barebones with single-zone RGB or solid backlight.
 - Other CLEVO / Tongfang OEM laptops using `ACPI\PNP0C14\0_0` (`CLEVO_GET` / `SetKBLED`) and `InsydeDCHU.dll`.
 
-> ⚠️ Some CLEVO BIOS versions support static `colour <HEX6>` and `backlight on|off`, while rejecting certain hardware `theme <mode>` commands (`"<mode> animation is not supported on this system."` or `"This operation is not supported on this keyboard type."`). Software-rendered effects in **Effects Studio** bypass firmware theme support by sending smooth `colour <HEX6>` updates at ~0.5 s intervals.
+> ⚠️ Some CLEVO BIOS versions support static `colour <HEX6>` and `backlight on|off`, while rejecting certain hardware `theme <mode>` commands (`"<mode> animation is not supported on this system."` or `"This operation is not supported on this keyboard type."`). Software-rendered effects in **Effects Studio** bypass firmware theme support by sending coalesced `colour <HEX6>` updates at `0.25 s` intervals.
 
 ---
 
 ## 3. Known Unsupported Hardware & Configurations
 
 - **Non-CLEVO / non-Insyde laptops** (e.g., ASUS Armoury Crate / Aura, Lenovo Legion / Vantage, MSI SteelSeries / Mystic Light, Razer Synapse, HP Omen, Dell AlienwareFX, Apple MacBooks).
-- **Per-key RGB / 4-zone hardware control**: While `CLEVO_KeyboardColour.exe` exposes internal hooks on some multi-zone OEM models (`colours`), **G6 KF RGB Control Centre** sends **single-zone global colour** commands only (`colour <HEX6>`). Per-key addressing is not implemented.
+- **Per-key RGB / 4-zone hardware control**: While `CLEVO_KeyboardColour.exe` exposes internal CLI hooks (`colours`, `lightbar`), **G6 KF RGB Control Centre** targets **single-zone global keyboard colour** on confirmed GIGABYTE G6 KF hardware (`ACPI\*PNP0303` + `InsydeDCHU.dll`). Generic USB HID keyboards detected in PnP are filtered out from controllable device selection cleanly. Per-key addressing is not implemented.
 - **Linux / macOS**: Not supported (`winreg`, `ctypes.windll`, WMI/DCHU, and `pystray._win32` depend on Windows 10/11).
 - **Standard (non-Administrator) Windows sessions without UAC approval**: WMI/DCHU register writes fail without elevated privileges.
 
@@ -48,7 +48,7 @@ The underlying backend (`CLEVO_KeyboardColour.exe` + `InsydeDCHU.dll`) targets C
 ## 5. Hardware Limitations & Readback Behavior
 
 - **No hardware colour readback**: The CLEVO WMI/DCHU keyboard interface is write-only; software effects, the topbar pill, and the 3D keyboard preview reflect the active software state, not hardware sensor readback (as noted in the UI status: *"CLEVO accepted global colour output; physical result has no readback."*).
-- **Hardware write cadence**: Software animations update the 3D preview at ~25 FPS (`0.04 s`) while throttling hardware `CLEVO_KeyboardColour.exe` writes to every `0.5 s` with 1-second smoothing to avoid saturating the EC/WMI bus.
+- **Hardware write cadence**: Software animations update the 3D preview at ~30 FPS (`0.033 s`) while coalescing asynchronous `CLEVO_KeyboardColour.exe` writes at `0.25 s` intervals with `0.75 s` smoothstep static transitions to avoid saturating the EC/WMI bus.
 - **Safety-limited strobe**: The `strobe` effect caps flash rate at `2 Hz` (`ENGINE_DEFAULTS['flash_limit_hz'] = 2`).
 
 ---

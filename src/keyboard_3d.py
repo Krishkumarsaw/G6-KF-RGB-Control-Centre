@@ -484,6 +484,8 @@ class Keyboard3DRenderer:
         self.size = built['size']
         self.last_state = None
         self._lut_cache = {}
+        self._zero = Image.new('L', self.size, 0)
+        self._frame_cache = {}
 
     # ------------------------------------------------------------------ background builds
     def request(self, width, height):
@@ -575,6 +577,16 @@ class Keyboard3DRenderer:
             return 0.0
         return min(1.0, 0.30 + 0.70 * (peak ** 0.55)) if peak > 0.01 else peak * 30
 
+    def _tone_cached(self, strength, gain, ceiling):
+        key = (round(strength, 3), gain, ceiling)
+        lut = self._lut_cache.get(key)
+        if lut is None:
+            lut = self._tone(strength, gain, ceiling)
+            if len(self._lut_cache) >= 96:
+                self._lut_cache.clear()
+            self._lut_cache[key] = lut
+        return lut
+
     def frame(self, color='#000000', lit=True):
         """Return the finished RGBA frame for a colour (used by update() and by the tests/screenshots)."""
         try:
@@ -584,19 +596,30 @@ class Keyboard3DRenderer:
         peak = max(rgb)
         if not lit or peak <= 0:
             return self.base
+        ckey = (rgb, True)
+        cached = self._frame_cache.get(ckey) if hasattr(self, '_frame_cache') else None
+        if cached is not None:
+            return cached
         hue = tuple(round(channel * 255 / peak) for channel in rgb)       # exact chromaticity, full intensity
         strength = self.display_strength(rgb)
         w, h = self.size
-        halo_alpha = self.halo_mask.point(self._tone(strength, 2.2, 0.55))
+        zero = getattr(self, '_zero', None) or Image.new('L', (w, h), 0)
+        halo_alpha = self.halo_mask.point(self._tone_cached(strength, 2.2, 0.55))
         layer = Image.new('RGBA', (w, h), hue + (0,))
         layer.putalpha(halo_alpha)
-        frame = Image.alpha_composite(layer, self.base)
-        zero = Image.new('L', (w, h), 0)
+        comp = Image.alpha_composite(layer, self.base)
+        alpha = comp.getchannel('A')
+        frame_rgb = comp.convert('RGB')
         for mask, gain, ceiling in ((self.far_mask, 2.4, 0.34), (self.near_mask, 3.4, 0.97)):
-            lut = self._tone(strength, gain, ceiling)
-            channels = [mask.point([int(v * c / 255) for v in lut]) for c in hue]
-            glow = Image.merge('RGBA', channels + [zero])
-            frame = ImageChops.add(frame, glow)
+            lut = self._tone_cached(strength, gain, ceiling)
+            channels = [zero if c == 0 else mask.point([int(v * c / 255) for v in lut]) for c in hue]
+            frame_rgb = ImageChops.add(frame_rgb, Image.merge('RGB', channels))
+        frame = frame_rgb.convert('RGBA')
+        frame.putalpha(alpha)
+        if hasattr(self, '_frame_cache'):
+            if len(self._frame_cache) >= 32:
+                self._frame_cache.pop(next(iter(self._frame_cache)))
+            self._frame_cache[ckey] = frame
         return frame
 
     def update(self, color='#000000', lit=True):

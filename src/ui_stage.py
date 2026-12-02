@@ -60,6 +60,7 @@ class KeyboardStage(tk.Frame):
         self._renderer = None
         self._requested = None
         self._stage_key = None
+        self._caption_sig = None
         self._stage_photo = None
         self._job = None
         self._size = (0, 0)
@@ -125,6 +126,7 @@ class KeyboardStage(tk.Frame):
     def show(self):
         """Called when the page becomes visible: repaint if the size changed while hidden."""
         try:
+            self.canvas.update_idletasks()
             width, height = int(self.canvas.winfo_width()), int(self.canvas.winfo_height())
         except tk.TclError:
             return
@@ -181,28 +183,35 @@ class KeyboardStage(tk.Frame):
         if key == self._stage_key and canvas.find_withtag('stage'):
             return
         self._stage_key = key
-        canvas.delete('stage')
-        photo = None
-        if ImageTk is not None:
-            try:
-                photo = ImageTk.PhotoImage(stage_image(width, height, theme.px(14), p['STAGE_HI'], p['STAGE'], p['BORDER'], backdrop if backdrop is not None else surface), master=canvas)
-            except Exception:
-                photo = None
-        if photo is not None:
-            self._stage_photo = photo
-            canvas.create_image(0, 0, image=photo, anchor='nw', tags=('stage',))
-        else:
-            canvas.create_rectangle(0, 0, width, height, fill=p['STAGE'], outline=p['BORDER'], tags=('stage',))
-        canvas.tag_lower('stage')
+        from ui_kit import swap_begin, swap_end
+        swap_begin(canvas, scope='stage', old_tag='_old_stage', clear_tags=('stage',))
+        try:
+            photo = None
+            if ImageTk is not None:
+                try:
+                    photo = ImageTk.PhotoImage(stage_image(width, height, theme.px(14), p['STAGE_HI'], p['STAGE'], p['BORDER'], backdrop if backdrop is not None else surface), master=canvas)
+                except Exception:
+                    photo = None
+            if photo is not None:
+                self._stage_photo = photo
+                canvas.create_image(0, 0, image=photo, anchor='nw', tags=('stage',))
+            else:
+                canvas.create_rectangle(0, 0, width, height, fill=p['STAGE'], outline=p['BORDER'], tags=('stage',))
+            canvas.tag_lower('stage')
+        finally:
+            swap_end(canvas, '_old_stage')
 
     def refresh_caption(self):
         canvas, theme, p = self.canvas, self.theme, self.theme.p
         try:
-            canvas.delete('caption')
             width = int(canvas.winfo_width())
             if width < 120:
                 return
             title, detail = self.ui.stage_caption()
+            sig = (width, title, detail, bool(self.ui.app.light_on), theme.mode)
+            if sig == self._caption_sig and canvas.find_withtag('caption'):
+                return
+            self._caption_sig = sig
             font_b, font_s = theme.font('small_b'), theme.font('small')
             pad_x, height = theme.px(12), theme.px(28)
             title = clip_text(theme, title, 'small_b', width // 2)
@@ -211,16 +220,20 @@ class KeyboardStage(tk.Frame):
             gap = theme.px(8) if detail else 0
             total = theme.px(14) + pad_x * 2 + title_w + gap + detail_w
             x0, y0 = theme.px(14), theme.px(14)
-            from ui_kit import draw_round
-            draw_round(canvas, theme, total, height, height // 2, p['CARD'], p['BORDER'], p['STAGE_HI'], tag='caption')
-            canvas.move('caption', x0, y0)
-            dot = p['OK'] if self.ui.app.light_on else p['TEXT3']
-            r = theme.px(4)
-            canvas.create_oval(x0 + pad_x, y0 + height / 2.0 - r, x0 + pad_x + 2 * r, y0 + height / 2.0 + r, fill=dot, outline='', tags=('caption',))
-            tx = x0 + pad_x + 2 * r + theme.px(8)
-            canvas.create_text(tx, y0 + height / 2.0, text=title, anchor='w', fill=p['TEXT'], font=font_b, tags=('caption',))
-            if detail:
-                canvas.create_text(tx + title_w + gap, y0 + height / 2.0, text=detail, anchor='w', fill=p['TEXT2'], font=font_s, tags=('caption',))
-            canvas.tag_raise('caption')
+            from ui_kit import draw_round, swap_begin, swap_end
+            swap_begin(canvas, scope='caption', old_tag='_old_cap', clear_tags=('caption', 'shape'))
+            try:
+                draw_round(canvas, theme, total, height, height // 2, p['CARD'], p['BORDER'], p['STAGE_HI'], tag='caption')
+                canvas.move('caption', x0, y0)
+                dot = p['OK'] if self.ui.app.light_on else p['TEXT3']
+                r = theme.px(4)
+                canvas.create_oval(x0 + pad_x, y0 + height / 2.0 - r, x0 + pad_x + 2 * r, y0 + height / 2.0 + r, fill=dot, outline='', tags=('caption',))
+                tx = x0 + pad_x + 2 * r + theme.px(8)
+                canvas.create_text(tx, y0 + height / 2.0, text=title, anchor='w', fill=p['TEXT'], font=font_b, tags=('caption',))
+                if detail:
+                    canvas.create_text(tx + title_w + gap, y0 + height / 2.0, text=detail, anchor='w', fill=p['TEXT2'], font=font_s, tags=('caption',))
+                canvas.tag_raise('caption')
+            finally:
+                swap_end(canvas, '_old_cap')
         except tk.TclError:
             pass
