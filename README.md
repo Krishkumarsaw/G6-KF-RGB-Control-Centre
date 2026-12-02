@@ -13,18 +13,17 @@ A Windows desktop app for controlling RGB keyboard lighting on compatible GIGABY
 
 ## Download
 
-**[Download G6KF_RGB_Setup.exe (Recommended Online Installer)](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)**
+**[Download G6KF_RGB_Setup.exe (Automatic Windows Installer)](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)**
 
-`G6KF_RGB_Setup.exe` is the primary Windows installer. It checks 64-bit Windows compatibility, downloads the latest stable offline installer (`G6KF_RGB_Offline_Setup.exe`) from GitHub Releases, verifies its SHA-256 hash against `SHA256SUMS.txt`, and installs **G6 KF RGB Control Centre**.
+`G6KF_RGB_Setup.exe` is a tiny (< 350 KB) single-window automatic installer:
+1. Opens one dark-themed installation window and connects automatically to GitHub Releases.
+2. Downloads the verified application payload archive (`G6KF_RGB_AppPayload_v3.0.0.zip`) and `SHA256SUMS.txt`.
+3. Verifies the SHA-256 hash before extracting or installing anything.
+4. Installs the application, creates Start Menu & Desktop shortcuts, registers Add/Remove Programs (`Uninstall.exe`), preserves user profiles in `%APPDATA%\G6KF_RGB\`, and cleans up all temporary files.
 
-### Alternative Downloads
+- **Verification & Notes:** [`SHA256SUMS.txt`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/SHA256SUMS.txt) • [All Releases](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases) • [Installation Guide](INSTALLATION_GUIDE.md)
 
-- **Offline Installer (No Internet Required):** [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe)
-- **Portable Archive:** [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip)
-- **SHA-256 Checksums:** [`SHA256SUMS.txt`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/SHA256SUMS.txt)
-- **All Releases & Guide:** [GitHub Releases](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases) • [Installation Guide](INSTALLATION_GUIDE.md)
-
-> Administrator permission is required at launch for hardware control. Compatibility is verified on GIGABYTE G6 KF (`wmiacpi.sys`); see [Device Compatibility](DEVICE_COMPATIBILITY.md).
+> Administrator permission is requested only at app launch when controlling internal ACPI-WMI hardware (`wmiacpi.sys`). See [Device Compatibility](DEVICE_COMPATIBILITY.md).
 
 ## Screenshots
 
@@ -60,21 +59,22 @@ A Windows desktop app for controlling RGB keyboard lighting on compatible GIGABY
 
 ## Requirements
 
-- Windows 10/11 (64-bit).
+- Windows 10 (1809 / build 17763+) or Windows 11 (64-bit).
 - Compatible RGB keyboard hardware (verified on GIGABYTE G6 KF via Windows inbox `wmiacpi.sys`; see [engine/COMPATIBILITY.md](engine/COMPATIBILITY.md)).
 - Administrator elevation when controlling internal ACPI-WMI keyboards.
 - **Zero external or proprietary runtime binaries needed:** `CLEVO_KeyboardColour.exe` and `InsydeDCHU.dll` have been completely removed and replaced by `engine/`.
 
 ## Install and use
 
-1. Download and run [`G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe) (or use the alternative [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe) / [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip), or build from source via [`BUILD.md`](BUILD.md)).
-2. Approve the Windows administrator UAC prompt when launching the app to control internal ACPI-WMI keyboards.
+1. Download and run [`G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe).
+2. The single-window installer automatically downloads, verifies (`SHA-256`), extracts, and installs the application cleanly into `%LOCALAPPDATA%\Programs\G6 KF RGB Control Centre`.
+3. Click **Launch application** (or open from Start Menu / Desktop) and approve the Windows UAC prompt for ACPI-WMI keyboard writes.
 
 Settings and presets are stored locally in `%APPDATA%\G6KF_RGB\`.
 
 ## Build from source
 
-See [BUILD.md](BUILD.md) for dependencies and build instructions (`build\build.bat` for `--onedir`, `build\build_onefile.bat` for `--onefile`).
+See [BUILD.md](BUILD.md) for dependencies and build instructions (`build\build.bat` for `--onedir`, `build\build_installers.bat` for `G6KF_RGB_Setup.exe` + payload ZIP).
 
 ## Compatibility and limitations
 

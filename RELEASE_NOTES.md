@@ -1,4 +1,4 @@
-# GitHub Release Notes — `v3.0.0` (Universal Independent RGB Engine & Windows Installer System)
+# GitHub Release Notes — `v3.0.0` (Universal Independent RGB Engine & Single Lightweight Installer)
 
 Release reference for **G6 KF RGB Control Centre v3.0.0** ([`Krishkumarsaw/G6-KF-RGB-Control-Centre`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre)).
 
@@ -6,10 +6,9 @@ Release reference for **G6 KF RGB Control Centre v3.0.0** ([`Krishkumarsaw/G6-KF
 
 ## Download (`v3.0.0`)
 
-- **Primary Download (Online Installer):** **[Download `G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)**  
-  Automatically checks Windows 10/11 (64-bit) compatibility, downloads the latest stable `G6KF_RGB_Offline_Setup.exe`, verifies SHA-256 integrity against `SHA256SUMS.txt`, and launches installation.
-- **Alternative — Full Offline Installer:** [`G6KF_RGB_Offline_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Offline_Setup.exe) (complete offline installer, no internet required)
-- **Alternative — Portable Archive:** [`G6KF_RGB_Portable.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Portable.zip)
+- **Primary Download:** **[Download `G6KF_RGB_Setup.exe`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_Setup.exe)** *(~280 KB lightweight automatic installer)*  
+  Opens a single dark-themed window matching G6 KF RGB Control Centre, automatically connects to GitHub Releases, downloads `G6KF_RGB_AppPayload_v3.0.0.zip` and `SHA256SUMS.txt`, verifies SHA-256 integrity, installs cleanly without any second wizard, and cleans temporary files automatically.
+- **Application Payload Archive:** [`G6KF_RGB_AppPayload_v3.0.0.zip`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/G6KF_RGB_AppPayload_v3.0.0.zip) *(downloaded automatically by `G6KF_RGB_Setup.exe`)*
 - **Checksums & Guide:** [`SHA256SUMS.txt`](https://github.com/Krishkumarsaw/G6-KF-RGB-Control-Centre/releases/latest/download/SHA256SUMS.txt) • [`INSTALLATION_GUIDE.md`](INSTALLATION_GUIDE.md)
 
 ---
@@ -21,34 +20,15 @@ Release reference for **G6 KF RGB Control Centre v3.0.0** ([`Krishkumarsaw/G6-KF
 - **Direct Windows `wmiacpi.sys` Transport:** Native `WmiAcpiWin32Transport` interface communicating cleanly with Gigabyte G6 KF ACPI/WMI hardware (`WMBB` / `SCMD 0x67`, BIOS `0x04690025`).
 - **Modular Driver & Compatibility Architecture:** `RgbDriver` contract, `DiscoveryPipeline`, `UniversalEffectRenderer` across all 60 curated effects & 11 categories, `HardwareWorker`, Win32 RawInput reactive lighting, and honest multi-vendor `CompatibilityMatrix` (`Verified` status on Gigabyte G6 KF).
 
-### 2. Full Windows Installation & Distribution System
-- **`G6KF_RGB_Setup.exe` (Online Bootstrapper):** Lightweight setup launcher that checks Windows 64-bit compatibility, queries GitHub Releases for the latest verified stable release, shows download speed/progress, verifies SHA-256 against `SHA256SUMS.txt`, and launches the offline setup cleanly.
-- **`G6KF_RGB_Offline_Setup.exe` (Full Offline Installer):** Self-contained Inno Setup 6 Windows installer bundling the complete `--onedir` application, Tcl/Tk 9 runtime, Python 3.14 DLL, Pillow, `pystray`, assets, engine documentation, Start Menu & optional Desktop shortcuts, upgrade/repair detection, clean tray process shutdown, and Add/Remove Programs uninstaller preserving `%APPDATA%\G6KF_RGB\` by default.
-- **`G6KF_RGB_Portable.zip`:** Standalone `--onefile` executable archive with license, notices, compatibility matrix, and installation guide.
-- **`SHA256SUMS.txt`:** Machine-readable release manifest covering all downloadable binaries.
-
----
-
-## Publishing Checklist (Maintainers)
-
-All release artifacts are generated automatically into `release\v3.0.0\` by `build\build_installers.bat` or on Git tag push via `.github\workflows\build-windows.yml`:
-
-```bat
-gh release create v3.0.0 ^
-  "release\v3.0.0\G6KF_RGB_Setup.exe#G6KF_RGB_Setup.exe" ^
-  "release\v3.0.0\G6KF_RGB_Offline_Setup.exe#G6KF_RGB_Offline_Setup.exe" ^
-  "release\v3.0.0\G6KF_RGB_Portable.zip#G6KF_RGB_Portable.zip" ^
-  "release\v3.0.0\SHA256SUMS.txt#SHA256SUMS.txt" ^
-  "release\v3.0.0\INSTALLATION_GUIDE.md#INSTALLATION_GUIDE.md" ^
-  "release\v3.0.0\RELEASE_NOTES.md#RELEASE_NOTES.md" ^
-  --title "G6 KF RGB Control Centre v3.0.0" ^
-  --notes-file RELEASE_NOTES.md
-```
+### 2. Single Lightweight Automatic Windows Installer (`G6KF_RGB_Setup.exe`)
+- **Ultra-Lightweight Native Executable (< 350 KB):** Contains ONLY the themed installer UI, HTTPS GitHub client, SHA-256 verifier, safe ZIP extractor (ZipSlip protected), shortcut/registry orchestrator, and built-in uninstaller (`Uninstall.exe`) — zero bundled Python/Tcl/Tk runtimes or application payload.
+- **Zero-Click Automatic Progression:** Connects, downloads with live MB/speed/% progress, verifies SHA-256 against `SHA256SUMS.txt`, extracts safely, installs, creates Start Menu + Desktop shortcuts, registers Add/Remove Programs, and transitions cleanly to completion in one window.
+- **Safe Upgrades & Data Preservation:** Closes running tray instances safely, blocks silent downgrades (unless `/ALLOWDOWNGRADE`), and preserves `%APPDATA%\G6KF_RGB\` profiles/schedules by default across upgrades and uninstalls.
 
 ---
 
 ## System & Security Notes
 
-- **Windows 10 (1809+) / Windows 11 (64-bit)** required; UAC Administrator prompt is requested at app runtime for hardware `wmiacpi.sys` writes.
+- **Windows 10 (1809 / build 17763+) or Windows 11 (64-bit)** required; UAC Administrator prompt is requested when launching the installed app for `wmiacpi.sys` hardware writes (`G6KF_RGB_Setup.exe` itself runs unelevated per-user by default).
 - Binaries are unsigned (no Authenticode certificate attached); always verify SHA-256 checksums against `SHA256SUMS.txt`.
 - See [`INSTALLATION_GUIDE.md`](INSTALLATION_GUIDE.md), [`DEVICE_COMPATIBILITY.md`](DEVICE_COMPATIBILITY.md), and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for full details.

@@ -84,20 +84,18 @@ dist\G6 KF RGB Control Centre.exe
 
 ---
 
-## 5. Build Full Windows Installers (`G6KF_RGB_Offline_Setup.exe` & `G6KF_RGB_Setup.exe`)
+## 5. Build Lightweight Single Installer (`G6KF_RGB_Setup.exe`) & Payload ZIP
 
-Requires **Inno Setup 6** (`ISCC.exe`, install via `winget install --id JRSoftware.InnoSetup --scope user` or Chocolatey `choco install innosetup`):
+Requires Windows 64-bit .NET Framework `csc.exe` (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, built into Windows 10/11):
 
 ```bat
 build\build_installers.bat
 ```
 
-Local outputs in `release\v3.0.0\`:
-- `G6KF_RGB_Setup.exe` — Primary online two-stage bootstrapper (downloads `G6KF_RGB_Offline_Setup.exe` and `SHA256SUMS.txt` into `%TEMP%` on demand, verifies SHA-256, runs installation, and cleans temporary files).
-- `G6KF_RGB_Portable.zip` — Portable standalone `--onefile` EXE + documentation archive.
+Outputs in `release\v3.0.0\`:
+- `G6KF_RGB_Setup.exe` — Single ultra-lightweight (~280 KB) automatic GUI installer (`build\installer\SetupBootstrapper.cs`) containing zero bundled app/Python/Tcl/Tk payloads.
+- `G6KF_RGB_AppPayload_v3.0.0.zip` — Complete self-contained `--onedir` application distribution downloaded and verified by `G6KF_RGB_Setup.exe`.
 - `SHA256SUMS.txt` — Machine-readable SHA-256 manifest.
-
-*Note:* `G6KF_RGB_Offline_Setup.exe` is compiled cleanly during CI release builds (`build\build_installers.bat --include-offline`) and uploaded directly to GitHub Releases rather than stored permanently in the local `release\` folder.
 
 ---
 

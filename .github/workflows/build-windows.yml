@@ -1,4 +1,4 @@
-name: Build Windows Installers & Release
+name: Build Windows Installer & Release
 
 on:
   push:
@@ -32,12 +32,6 @@ jobs:
       - name: Install Python build dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Install Inno Setup 6
-        run: choco install innosetup -y --no-progress
-
-      - name: Run automated engine & installer unit tests
-        run: python -m unittest discover -s engine/tests -v
-
       - name: Determine release version
         id: ver
         shell: pwsh
@@ -51,18 +45,20 @@ jobs:
           }
           "app_version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      - name: Build application, offline installer, online bootstrapper & portable zip
+      - name: Build application payload ZIP and lightweight G6KF_RGB_Setup.exe
         shell: cmd
         env:
           APP_VERSION: ${{ steps.ver.outputs.app_version }}
-        run: build\build_installers.bat --include-offline
+        run: build\build_installers.bat
 
-      - name: Verify SHA256SUMS.txt integrity
+      - name: Verify lightweight Setup.exe and SHA256SUMS.txt
         shell: pwsh
         env:
           APP_VERSION: ${{ steps.ver.outputs.app_version }}
         run: |
           $rel = "release/v$env:APP_VERSION"
+          $setup = Get-Item "$rel/G6KF_RGB_Setup.exe"
+          if ($setup.Length -gt 2MB) { throw "Setup.exe is unexpectedly large: $($setup.Length) bytes" }
           Get-Content "$rel/SHA256SUMS.txt" | ForEach-Object {
             if ($_ -match '^([0-9a-f]{64})\s+(.+)$') {
               $expected = $matches[1]
@@ -73,10 +69,13 @@ jobs:
             }
           }
 
+      - name: Run automated engine & installer tests
+        run: python -m unittest discover -s engine/tests -v
+
       - name: Upload workflow build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: g6kf-rgb-installers-v${{ steps.ver.outputs.app_version }}
+          name: g6kf-rgb-release-v${{ steps.ver.outputs.app_version }}
           path: release/v${{ steps.ver.outputs.app_version }}/*
           retention-days: 30
 
@@ -89,8 +88,7 @@ jobs:
           body_path: RELEASE_NOTES.md
           files: |
             release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Setup.exe
-            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Offline_Setup.exe
-            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_Portable.zip
+            release/v${{ steps.ver.outputs.app_version }}/G6KF_RGB_AppPayload_v${{ steps.ver.outputs.app_version }}.zip
             release/v${{ steps.ver.outputs.app_version }}/SHA256SUMS.txt
             INSTALLATION_GUIDE.md
             RELEASE_NOTES.md
