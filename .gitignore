@@ -11,7 +11,8 @@ env/
 # PyInstaller / Build outputs
 dist/
 build_out/
-release/
+release/*
+!release/G6KF_RGB_Setup.exe
 *.spec
 src/build/
 build/G6KF RGB Control Center/

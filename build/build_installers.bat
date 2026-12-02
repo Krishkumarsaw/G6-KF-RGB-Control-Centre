@@ -11,7 +11,7 @@ call "%ROOT%\build\build.bat" || exit /b 1
 
 if not exist "%REL_DIR%" mkdir "%REL_DIR%"
 
-rem Remove obsolete two-installer artifacts if present
+rem Remove obsolete release artifacts if present
 if exist "%REL_DIR%\G6KF_RGB_Offline_Setup.exe" del /f /q "%REL_DIR%\G6KF_RGB_Offline_Setup.exe"
 if exist "%REL_DIR%\G6KF_RGB_Portable.zip" del /f /q "%REL_DIR%\G6KF_RGB_Portable.zip"
 
@@ -31,6 +31,8 @@ echo Compiling lightweight single-window G6KF_RGB_Setup.exe...
   /r:"%FX_DIR%\System.IO.Compression.dll" /r:"%FX_DIR%\System.IO.Compression.FileSystem.dll" ^
   /r:"%FX_DIR%\System.Web.Extensions.dll" ^
   "%ROOT%\build\installer\SetupBootstrapper.cs" || exit /b 1
+
+copy /y "%REL_DIR%\G6KF_RGB_Setup.exe" "%ROOT%\release\G6KF_RGB_Setup.exe" >nul || exit /b 1
 
 if exist "%ROOT%\INSTALLATION_GUIDE.md" copy /y "%ROOT%\INSTALLATION_GUIDE.md" "%REL_DIR%\INSTALLATION_GUIDE.md" >nul
 if exist "%ROOT%\RELEASE_NOTES.md" copy /y "%ROOT%\RELEASE_NOTES.md" "%REL_DIR%\RELEASE_NOTES.md" >nul

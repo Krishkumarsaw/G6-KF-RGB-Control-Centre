@@ -518,8 +518,10 @@ namespace G6KfSetup
             bool isPre = selected.ContainsKey("prerelease") && Convert.ToBoolean(selected["prerelease"]);
 
             ArrayList assets = selected.ContainsKey("assets") ? selected["assets"] as ArrayList : null;
-            ReleaseAssetInfo payloadAsset = null;
+            ReleaseAssetInfo exactPayloadAsset = null;
+            ReleaseAssetInfo fallbackPayloadAsset = null;
             ReleaseAssetInfo checksumAsset = null;
+            string expectedPayloadName = "G6KF_RGB_AppPayload_v" + tag.TrimStart('v', 'V') + ".zip";
 
             if (assets != null)
             {
@@ -536,10 +538,13 @@ namespace G6KfSetup
                     ReleaseAssetInfo info = new ReleaseAssetInfo { Name = name, DownloadUrl = url, Size = size };
                     if (string.Equals(name, InstallConstants.ChecksumAssetName, StringComparison.OrdinalIgnoreCase))
                         checksumAsset = info;
+                    else if (string.Equals(name, expectedPayloadName, StringComparison.OrdinalIgnoreCase))
+                        exactPayloadAsset = info;
                     else if (InstallConstants.PayloadAssetRegex.IsMatch(name))
-                        payloadAsset = info;
+                        fallbackPayloadAsset = info;
                 }
             }
+            ReleaseAssetInfo payloadAsset = exactPayloadAsset ?? fallbackPayloadAsset;
 
             if (payloadAsset == null || checksumAsset == null)
             {
@@ -836,6 +841,24 @@ namespace G6KfSetup
         public delegate void StageReporter(ProgressReport report);
         public delegate bool InteractiveQuestion(string title, string message, bool defaultYes);
 
+        public static void CleanupDirectoryWithRetry(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            for (int i = 0; i < 5; i++)
+            {
+                try
+                {
+                    if (!Directory.Exists(path)) return;
+                    Directory.Delete(path, true);
+                    return;
+                }
+                catch
+                {
+                    Thread.Sleep(60);
+                }
+            }
+        }
+
         public static void StopRunningApplication()
         {
             Process[] procs = Process.GetProcessesByName("G6 KF RGB Control Centre");
@@ -990,7 +1013,10 @@ namespace G6KfSetup
 
             string actualSha = VerifiedDownloader.ComputeFileSha256(zipPath);
             if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+            {
+                try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
                 throw new SetupException("checksum_mismatch", "SHA-256 verification failed! Expected " + expectedSha.Substring(0, 16) + "..., got " + actualSha.Substring(0, 16) + "...");
+            }
 
             // Extract payload safely into staged temp subdir
             string extractDir = Path.Combine(tempDir, "extracted");
@@ -1566,7 +1592,7 @@ namespace G6KfSetup
 
         private void CleanupTemp()
         {
-            try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+            InstallOrchestrator.CleanupDirectoryWithRetry(_tempDir);
         }
     }
 
@@ -1742,7 +1768,7 @@ namespace G6KfSetup
             }
             finally
             {
-                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+                InstallOrchestrator.CleanupDirectoryWithRetry(tempDir);
             }
         }
 

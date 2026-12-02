@@ -58,8 +58,15 @@ jobs:
         run: |
           $rel = "release/v$env:APP_VERSION"
           $setup = Get-Item "$rel/G6KF_RGB_Setup.exe"
+          $payloadName = "G6KF_RGB_AppPayload_v$env:APP_VERSION.zip"
           if ($setup.Length -gt 2MB) { throw "Setup.exe is unexpectedly large: $($setup.Length) bytes" }
-          Get-Content "$rel/SHA256SUMS.txt" | ForEach-Object {
+          if (-not (Test-Path "$rel/$payloadName")) { throw "Missing versioned payload ZIP: $payloadName" }
+          if (Test-Path "$rel/G6KF_RGB_Offline_Setup.exe") { throw "Obsolete G6KF_RGB_Offline_Setup.exe must not exist" }
+          $sumsContent = Get-Content "$rel/SHA256SUMS.txt"
+          if (-not ($sumsContent -match [regex]::Escape("G6KF_RGB_Setup.exe")) -or -not ($sumsContent -match [regex]::Escape($payloadName))) {
+            throw "SHA256SUMS.txt missing required asset entries"
+          }
+          $sumsContent | ForEach-Object {
             if ($_ -match '^([0-9a-f]{64})\s+(.+)$') {
               $expected = $matches[1]
               $file = $matches[2].Trim()
