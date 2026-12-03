@@ -1,3 +1,17 @@
-pillow>=10.0.0
-pystray>=0.19.5
-pyinstaller>=6.0.0
+# Fully pinned for reproducible builds and auditable dependency scanning.
+# Previously these were lower-bound ranges (>=), which left OSV with nothing
+# resolved to check. The versions below are the resolved set for Python 3.13.
+# Refresh with:  uv pip compile --no-header -o requirements.txt <(printf 'pillow\npystray\npyinstaller\n')
+
+# Direct dependencies
+pillow==13.0.0
+pystray==0.19.5
+pyinstaller==6.22.3
+
+# Transitive dependencies
+altgraph==0.17.5
+packaging==26.4
+pyinstaller-hooks-contrib==2026.10
+python-xlib==0.33; sys_platform != "win32"
+setuptools==84.2.1
+six==1.17.0
