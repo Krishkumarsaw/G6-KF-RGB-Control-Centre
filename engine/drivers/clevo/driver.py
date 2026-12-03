@@ -72,6 +72,9 @@ class ClevoAcpiWmiDriver(RgbDriver):
         self._commands_sent = 0
         self._commands_failed = 0
         self._last_cmd_time: Optional[float] = None
+        # True between a software power-off and the next re-arm, because the EC ignores
+        # LED writes while initialized stays True.
+        self._software_power_off = False
 
     @classmethod
     def detect(cls, context: Dict[str, Any]) -> List[DriverMatch]:
@@ -205,6 +208,20 @@ class ClevoAcpiWmiDriver(RgbDriver):
         if not self._state.initialized or not self._transport.is_open():
             self.initialize()
 
+    def _ensure_powered_locked(self) -> None:
+        """Re-arm power + master enable after a software power-off.
+
+        CMD_POWER_OFF / CMD_MASTER_DISABLE leave the EC ignoring LED writes while
+        ``initialized`` stays True, so ``_ensure_initialized_locked()`` alone would let a
+        colour or brightness write silently no-op and then still report power_on=True.
+        """
+        if not self._software_power_off:
+            return
+        self._send_led_locked(CMD_POWER_ON, 'power_on(0x40010000)')
+        self._send_led_locked(CMD_MASTER_ENABLE, 'master_enable(0xE007F001)')
+        self._software_power_off = False
+        self._state.power_on = True
+
     def get_capabilities(self) -> DeviceCapabilities:
         with self._lock:
             return self._capabilities
@@ -218,6 +235,7 @@ class ClevoAcpiWmiDriver(RgbDriver):
     ) -> None:
         with self._lock:
             self._ensure_initialized_locked()
+            self._ensure_powered_locked()
             # Single-zone G6 KF applies software brightness scaling smoothly in colour space
             # when hardware brightness is kept at 100%, or uses hardware brightness directly.
             effective = rgb if self._use_hardware_brightness else scale_rgb(rgb, self._state.brightness_pct)
@@ -230,6 +248,7 @@ class ClevoAcpiWmiDriver(RgbDriver):
         pct = max(0, min(100, int(round(percent))))
         with self._lock:
             self._ensure_initialized_locked()
+            self._ensure_powered_locked()
             self._state.brightness_pct = pct
             if self._use_hardware_brightness:
                 payload = encode_brightness_pct(pct)
@@ -247,6 +266,7 @@ class ClevoAcpiWmiDriver(RgbDriver):
                 self._send_led_locked(CMD_POWER_ON, 'power_on(0x40010000)')
                 self._send_led_locked(CMD_MASTER_ENABLE, 'master_enable(0xE007F001)')
                 self._state.power_on = True
+                self._software_power_off = False
                 # Re-apply saved colour & brightness so hardware matches software state cleanly
                 self.set_color(self._state.color)
                 if self._use_hardware_brightness:
@@ -258,6 +278,7 @@ class ClevoAcpiWmiDriver(RgbDriver):
                 self._send_led_locked(CMD_POWER_OFF, 'power_off(0x40000000)')
                 self._send_led_locked(CMD_MASTER_DISABLE, 'master_disable(0xE0003001)')
                 self._state.power_on = False
+                self._software_power_off = True
 
     def apply_effect(self, effect_id: str, params: Dict[str, Any]) -> bool:
         # G6 KF single-zone hardware has no verified built-in multi-effect engine;
@@ -290,6 +311,7 @@ class ClevoAcpiWmiDriver(RgbDriver):
                 self._transport.close()
             finally:
                 self._state.initialized = False
+                self._software_power_off = False
 
     def get_diagnostics(self) -> Dict[str, Any]:
         with self._lock:
