@@ -7,11 +7,24 @@ import threading
 import time
 
 
+_IS_WINDOWS = os.name == 'nt'
+
+# ctypes.WINFUNCTYPE only exists on Windows, but this module is imported by the
+# effect renderer and the UI on every platform. Build the struct field type
+# conditionally so importing the module never depends on Win32 being present;
+# only the listener thread itself (start()/_run()) is Windows-only.
+_WNDPROC_TYPE = (
+    ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    if _IS_WINDOWS
+    else ctypes.c_void_p
+)
+
+
 class _WNDCLASSEXW(ctypes.Structure):
     _fields_ = [
         ('cbSize', wintypes.UINT),
         ('style', wintypes.UINT),
-        ('lpfnWndProc', ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)),
+        ('lpfnWndProc', _WNDPROC_TYPE),
         ('cbClsExtra', ctypes.c_int),
         ('cbWndExtra', ctypes.c_int),
         ('hInstance', wintypes.HINSTANCE),
@@ -66,7 +79,7 @@ class ReactiveInputTracker:
         self._events = []  # recent monotonic timestamps within 2.5s window for cadence estimation
 
     def start(self):
-        if os.name != 'nt' or (self._thread and self._thread.is_alive()):
+        if not _IS_WINDOWS or (self._thread and self._thread.is_alive()):
             return
         self._stop = False
         self._started.clear()
@@ -77,7 +90,7 @@ class ReactiveInputTracker:
     def stop(self):
         self._stop = True
         hwnd = self._hwnd
-        if hwnd and os.name == 'nt':
+        if hwnd and _IS_WINDOWS:
             try:
                 ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
             except Exception:
@@ -112,7 +125,7 @@ class ReactiveInputTracker:
             count = len(recent)
 
         # Fallback to GetLastInputInfo if RawInput hasn't seen events yet
-        if last_any <= 0.0 and os.name == 'nt':
+        if last_any <= 0.0 and _IS_WINDOWS:
             try:
                 info = _LASTINPUTINFO(cbSize=ctypes.sizeof(_LASTINPUTINFO))
                 if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):

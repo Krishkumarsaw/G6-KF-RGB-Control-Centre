@@ -1,7 +1,7 @@
 """Validated RGB colour conversion and interpolation helpers."""
 
 import re
-from typing import Iterable, Tuple
+from typing import Iterable, Literal, Optional, Tuple, overload
 
 from .errors import ValidationError
 from .types import RgbColor
@@ -14,8 +14,23 @@ def clamp_channel(value: float | int) -> int:
     return max(0, min(255, int(round(float(value)))))
 
 
-def normalize_hex(value: str, *, allow_none: bool = False) -> str:
-    """Normalize a 6-digit HEX string to '#RRGGBB'; raises ValidationError on invalid input."""
+@overload
+def normalize_hex(value: str, *, allow_none: Literal[False] = False) -> str: ...
+
+
+@overload
+def normalize_hex(value: Optional[str], *, allow_none: Literal[True]) -> Optional[str]: ...
+
+
+def normalize_hex(value: Optional[str], *, allow_none: bool = False) -> Optional[str]:
+    """Normalize a 6-digit HEX string to '#RRGGBB'; raises ValidationError on invalid input.
+
+    With ``allow_none=True`` a missing/blank value yields ``None`` instead of raising,
+    which is what callers use to mean "no colour configured".
+    """
+    if value is None or not str(value).strip():
+        if allow_none:
+            return None
     text = str(value or '').strip()
     if not HEX_RE.match(text):
         raise ValidationError(f'Colour must be a 6-digit HEX value, got {value!r}')
