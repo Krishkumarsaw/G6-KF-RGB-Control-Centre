@@ -44,25 +44,35 @@ def category_of(hex_value):
     return 'Purples & pinks'
 
 
+MAX_NAME_LENGTH = 40
+
+
 def validate_name(name, existing, ignore=None):
     name = str(name).strip()
     if not name:
         raise ValueError('Give the preset a name.')
-    if len(name) > 40:
-        raise ValueError('Preset names can be at most 40 characters.')
+    if len(name) > MAX_NAME_LENGTH:
+        raise ValueError(f'Preset names can be at most {MAX_NAME_LENGTH} characters.')
     for other in existing:
         if other != ignore and other.casefold() == name.casefold():
             raise ValueError(f'A preset called "{other}" already exists.')
     return name
 
 
+def _copy_name(name, number):
+    """Build '<name> copy' / '<name> copy N', shortened so the result always fits MAX_NAME_LENGTH."""
+    suffix = ' copy' if number < 2 else f' copy {number}'
+    keep = max(1, MAX_NAME_LENGTH - len(suffix))
+    return f'{name[:keep].rstrip()}{suffix}'
+
+
 def unique_copy_name(name, existing):
     taken = {item.casefold() for item in existing}
-    base = (name[:33] + ' copy') if len(name) > 33 else name + ' copy'
-    candidate, number = base, 2
+    name = str(name).strip() or 'Preset'
+    number, candidate = 1, _copy_name(name, 1)
     while candidate.casefold() in taken:
-        candidate = f'{base} {number}'
         number += 1
+        candidate = _copy_name(name, number)
     return candidate
 
 

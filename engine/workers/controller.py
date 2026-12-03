@@ -71,6 +71,10 @@ class AnimationController:
         self._last_tick_mono: float = time.monotonic()
         self._last_hw_push_mono: float = 0.0
         self._last_preview_hex: Optional[str] = None
+        # Declared here (not only in start()) so stop()/_run_loop() never depend on
+        # start() having run first.
+        self._respect_groups: bool = True
+        self._native_active: bool = False
 
     def _ensure_thread_locked(self) -> None:
         if self._thread is None or not self._thread.is_alive():
@@ -155,6 +159,12 @@ class AnimationController:
 
         return native_handled_primary
 
+    @property
+    def native_active(self) -> bool:
+        """True while the driver runs the current effect in firmware instead of software frames."""
+        with self._lock:
+            return self._native_active
+
     def set_paused(self, paused: bool) -> None:
         with self._lock:
             now = time.monotonic()
@@ -171,7 +181,7 @@ class AnimationController:
             self._native_active = False
             self._paused = False
             tid = self._target_device_id
-            targets = self.coordinator.resolve_targets(tid, respect_groups=getattr(self, '_respect_groups', True))
+            targets = self.coordinator.resolve_targets(tid, respect_groups=self._respect_groups)
             self._wakeup.set()
         for t in targets:
             w = self.coordinator.get_worker(t)
@@ -222,7 +232,7 @@ class AnimationController:
                 color_hex = self._base_color_hex
                 params = dict(self._params)
                 seed = self._seed
-                respect_groups = getattr(self, '_respect_groups', True)
+                respect_groups = self._respect_groups
 
                 now = time.monotonic()
                 if active and not paused:

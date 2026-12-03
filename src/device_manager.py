@@ -1,8 +1,40 @@
 """Universal hardware discovery adapter and per-device state manager for the UI."""
 
 import os
+import re
 import sys
 import threading
+
+_HEX_RE = re.compile(r'^[0-9A-F]{6}$')
+DEFAULT_COLOR = '815CFF'
+DEFAULT_BRIGHTNESS = 100
+
+
+def _coerce_color(value, fallback=DEFAULT_COLOR):
+    """Return a bare 6-digit uppercase HEX string, falling back when the value is unusable."""
+    text = str(value if value is not None else '').strip().lstrip('#').upper()
+    return text if _HEX_RE.match(text) else fallback
+
+
+def _coerce_brightness(value, fallback=DEFAULT_BRIGHTNESS):
+    """Clamp a brightness value to 0..100, falling back on non-numeric input."""
+    try:
+        return max(0, min(100, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _normalize_state(state):
+    """Build a validated per-device state dict. Never raises on malformed input."""
+    return {
+        'color': _coerce_color(state.get('color')),
+        'brightness': _coerce_brightness(state.get('brightness')),
+        'selected_effect_id': str(state.get('selected_effect_id') or 'breathe'),
+        'active_effect_id': state.get('active_effect_id'),
+        'light_on': bool(state.get('light_on', True)),
+        'last_preset': state.get('last_preset'),
+        'last_mode': state.get('last_mode', 'static'),
+    }
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
@@ -148,15 +180,7 @@ class DeviceManager:
         if not device_id or not isinstance(state, dict):
             return
         with self._lock:
-            self.device_states[str(device_id)] = {
-                'color': str(state.get('color', '815CFF')).lstrip('#').upper()[:6],
-                'brightness': max(0, min(100, int(state.get('brightness', 100)))),
-                'selected_effect_id': str(state.get('selected_effect_id') or 'breathe'),
-                'active_effect_id': state.get('active_effect_id'),
-                'light_on': bool(state.get('light_on', True)),
-                'last_preset': state.get('last_preset'),
-                'last_mode': state.get('last_mode', 'static'),
-            }
+            self.device_states[str(device_id)] = _normalize_state(state)
 
     def load_state(self, device_id):
         with self._lock:
@@ -170,16 +194,15 @@ class DeviceManager:
     def import_states(self, raw):
         if not isinstance(raw, dict):
             return
+        # Validate everything before touching live state: a malformed payload must
+        # never wipe the per-device settings already in memory.
+        imported = {
+            str(did): _normalize_state(st)
+            for did, st in raw.items()
+            if isinstance(st, dict)
+        }
+        if not imported:
+            return
         with self._lock:
             self.device_states.clear()
-            for did, st in raw.items():
-                if isinstance(st, dict):
-                    self.device_states[str(did)] = {
-                        'color': str(st.get('color', '815CFF')).lstrip('#').upper()[:6],
-                        'brightness': max(0, min(100, int(st.get('brightness', 100)))),
-                        'selected_effect_id': str(st.get('selected_effect_id') or 'breathe'),
-                        'active_effect_id': st.get('active_effect_id'),
-                        'light_on': bool(st.get('light_on', True)),
-                        'last_preset': st.get('last_preset'),
-                        'last_mode': st.get('last_mode', 'static'),
-                    }
+            self.device_states.update(imported)
